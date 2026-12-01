@@ -4,7 +4,7 @@
 // - Repo Tree Scanner + Multi-File Planner
 // - Token-saving SEARCH/REPLACE & CREATE_FILE Engine
 // - Atomic Multi-File GitHub Commit (Git Data API)
-// - Free Model Fallback Chain: Gemini (2.5-pro -> 2.5-flash -> 3.8-flash) -> Groq -> OpenRouter
+// - Free Model Fallback Chain: Gemini (3.8-flash -> 3.5-flash-lite, multi-key rotation) -> Groq -> OpenRouter
 // ============================================
 
 import { NextResponse } from "next/server";
@@ -39,47 +39,57 @@ async function callCodingLLM(
   systemPrompt: string,
   userPrompt: string
 ): Promise<{ text: string; modelUsed: string }> {
-  const geminiKey = cleanEnv(process.env.GEMINI_API_KEY);
+  const geminiKeys = cleanEnv(process.env.GEMINI_API_KEY)
+    .split(",")
+    .map((k) => cleanEnv(k))
+    .filter(Boolean);
   const groqKey = cleanEnv(process.env.GROQ_API_KEY);
   const openRouterKey = cleanEnv(process.env.OPENROUTER_API_KEY);
 
-  const geminiModels = ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3.8-flash"];
+  const geminiModels = ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
 
-  if (geminiKey) {
+  if (geminiKeys.length > 0) {
     for (const model of geminiModels) {
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-            geminiKey
-          )}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-              generationConfig: {
-                temperature: 0.2,
-                maxOutputTokens: 8192,
-                responseMimeType: "application/json",
-              },
-            }),
-            signal: AbortSignal.timeout(25000),
-          }
-        );
+      for (const apiKey of geminiKeys) {
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+              apiKey
+            )}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+                generationConfig: {
+                  temperature: 0.2,
+                  maxOutputTokens: 8192,
+                  responseMimeType: "application/json",
+                },
+              }),
+              signal: AbortSignal.timeout(25000),
+            }
+          );
 
-        if (res.ok) {
-          const data = (await res.json()) as {
-            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-          };
-          const text =
-            data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
-          if (text.trim()) {
-            return { text: text.trim(), modelUsed: `gemini:${model}` };
+          if (res.status === 429) {
+            // Rate-limited on this key; rotate to next key
+            continue;
           }
+
+          if (res.ok) {
+            const data = (await res.json()) as {
+              candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+            };
+            const text =
+              data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
+            if (text.trim()) {
+              return { text: text.trim(), modelUsed: `gemini:${model}` };
+            }
+          }
+        } catch {
+          // try next key / model in fallback chain
         }
-      } catch {
-        // try next model in fallback chain
       }
     }
   }
