@@ -142,6 +142,8 @@ export default function ChatInterface() {
     setIsLoading,
     themeMode,
     currentConversation,
+    setCurrentConversation,
+    clearMessages,
     autoVoice,
   } = useAppStore();
 
@@ -196,17 +198,40 @@ export default function ChatInterface() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const sidebarClickedRef = useRef(false);
+  const hasStartedNewChatRef = useRef(false);
 
   const isDark = themeMode === "dark";
 
-  // Hydrate conversation messages cleanly when switching or clearing sessions
+  // Always start on a fresh empty New Chat screen on mount/refresh
+  useEffect(() => {
+    setCurrentConversation(null);
+    clearMessages();
+    setMessages([]);
+
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest("aside")) {
+        sidebarClickedRef.current = true;
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, [setCurrentConversation, clearMessages]);
+
+  // Hydrate conversation messages only after explicit sidebar selection or new chat
   useEffect(() => {
     if (currentConversation) {
+      if (!sidebarClickedRef.current && !hasStartedNewChatRef.current) {
+        setCurrentConversation(null);
+        setMessages([]);
+        return;
+      }
       setMessages(currentConversation.messages || []);
     } else if (storeMessages.length === 0) {
       setMessages([]);
     }
-  }, [currentConversation, storeMessages]);
+  }, [currentConversation, storeMessages, setCurrentConversation]);
 
   // ─── Load knowledge docs when KB drawer opens ─────────────────────────────
   useEffect(() => {
@@ -443,6 +468,8 @@ export default function ChatInterface() {
     const staged = customPrompt ? null : pendingImage;
 
     if ((!rawText && !staged) || isLoading) return;
+
+    hasStartedNewChatRef.current = true;
 
     // Stop voice recording if active when user clicks Send
     if (isRecording) {
