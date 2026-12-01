@@ -20,8 +20,13 @@ import {
 import { syncConversationToSupabase } from "@/lib/supabaseConversations";
 import { generateSmartWebsite } from "@/lib/ai/smart-generator";
 import { savePublishedSite } from "@/lib/siteStore";
-import { saveChatMessage } from "@/lib/supabaseChatMemory";
-import { listKnowledgeDocs, extractRelevantSnippets } from "@/lib/supabaseKnowledge";
+import { saveChatMessage, fetchChatHistory } from "@/lib/supabaseChatMemory";
+import {
+  listKnowledgeDocs,
+  extractRelevantSnippets,
+  saveKnowledgeDoc,
+  deleteKnowledgeDoc,
+} from "@/lib/supabaseKnowledge";
 import { buildCalendarLink, buildGmailLink } from "@/lib/intentRouter";
 import type { ApiResponse } from "@/types";
 
@@ -93,6 +98,101 @@ function isWebsiteRequest(text: string, modelHint?: string): boolean {
     "web page bana",
   ];
   return keywords.some((k) => t.includes(k));
+}
+
+const USER_MEMORY_FILENAME = "__user_memory__.txt";
+
+async function fetchTavilySearchContext(query: string): Promise<string | null> {
+  const tavilyKey = (process.env.TAVILY_API_KEY || "").trim();
+  if (!tavilyKey) return null;
+
+  try {
+    const res = await fetch("https://api.tavily.com/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: tavilyKey,
+        query: query.slice(0, 300),
+        search_depth: "basic",
+        max_results: 4,
+        include_answer: true,
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      answer?: string;
+      results?: Array<{ title?: string; url?: string; content?: string }>;
+    };
+
+    const parts: string[] = [];
+    if (data.answer) parts.push(`Summary: ${data.answer}`);
+    if (Array.isArray(data.results)) {
+      for (const r of data.results.slice(0, 4)) {
+        if (r.title && r.content) {
+          parts.push(`- [${r.title}](${r.url || ""}): ${r.content.slice(0, 280)}`);
+        }
+      }
+    }
+    return parts.length > 0 ? parts.join("\n") : null;
+  } catch {
+    return null;
+  }
+}
+
+async function extractAndPersistUserMemory(
+  userEmail: string,
+  userText: string,
+  assistantText: string,
+  byokKey?: string
+): Promise<void> {
+  // Only extract when user shares personal info, preferences, goals, location, or stack
+  if (
+    !/\b(my|i am|i'm|i live|i work|prefer|remember|call me|always|use|favorite|business|project|city|jamnagar|sohib)\b/i.test(
+      userText
+    )
+  ) {
+    return;
+  }
+
+  try {
+    const docs = await listKnowledgeDocs(userEmail);
+    const existingMem = docs.find((d) => d.filename === USER_MEMORY_FILENAME);
+
+    const extractPrompt = `Extract any durable user facts, preferences, business/project details, or instructions from this exchange.
+Existing Memory:
+${existingMem?.content || "(none)"}
+
+New Exchange:
+User: ${userText.slice(0, 600)}
+Assistant: ${assistantText.slice(0, 400)}
+
+Return ONLY a concise updated bullet list of durable user facts/preferences (max 150 words). If nothing new to save, return "NO_CHANGE".`;
+
+    const updatedFacts = await chatWithGemini(
+      [{ role: "user", content: extractPrompt }],
+      "You are a memory extractor. Be concise and factual.",
+      byokKey,
+      false
+    );
+
+    if (
+      !updatedFacts ||
+      updatedFacts.includes("NO_CHANGE") ||
+      updatedFacts.includes("Task Processed Successfully") ||
+      updatedFacts.includes("⚠️")
+    ) {
+      return;
+    }
+
+    if (existingMem?.id) {
+      await deleteKnowledgeDoc(existingMem.id, userEmail);
+    }
+    await saveKnowledgeDoc(userEmail, USER_MEMORY_FILENAME, updatedFacts.trim());
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function POST(request: Request) {
@@ -654,12 +754,28 @@ User Goal: ${userPrompt}`;
       ? basePrompt
       : `${SOVEREIGN_IDENTITY_INSTRUCTION}\n\n${basePrompt}`;
 
-    // ─── RAG: inject relevant knowledge-base snippets if user has docs ────────
+    // ─── RAG + Persistent User Memory: inject docs & saved user facts ────────
     if (userEmail) {
       try {
-        const docs = await listKnowledgeDocs(userEmail);
-        if (docs.length > 0) {
-          const snippets = extractRelevantSnippets(docs, userPrompt, 5);
+        const [docs, recentHistory] = await Promise.all([
+          listKnowledgeDocs(userEmail),
+          fetchChatHistory(userEmail, 6),
+        ]);
+
+        const memoryDoc = docs.find((d) => d.filename === USER_MEMORY_FILENAME);
+        if (memoryDoc?.content) {
+          systemPrompt += `\n\n--- PERSISTENT USER MEMORY ---\n${memoryDoc.content}\n--- END USER MEMORY ---`;
+        } else if (recentHistory.length > 0) {
+          const recentSummary = recentHistory
+            .slice(-4)
+            .map((m) => `${m.role}: ${m.content.slice(0, 140)}`)
+            .join("\n");
+          systemPrompt += `\n\n--- RECENT USER CONTEXT ---\n${recentSummary}\n--- END CONTEXT ---`;
+        }
+
+        const regularDocs = docs.filter((d) => d.filename !== USER_MEMORY_FILENAME);
+        if (regularDocs.length > 0) {
+          const snippets = extractRelevantSnippets(regularDocs, userPrompt, 5);
           if (snippets.length > 0) {
             systemPrompt +=
               "\n\n--- KNOWLEDGE BASE (ground your answer in these excerpts) ---\n" +
@@ -668,11 +784,25 @@ User Goal: ${userPrompt}`;
           }
         }
       } catch (ragErr) {
-        console.warn("[RAG] Could not load knowledge docs:", ragErr);
+        console.warn("[RAG/Memory] Could not load knowledge/memory:", ragErr);
       }
     }
 
     const persistedUserText = hasAttachedImage ? `[Image attached] ${userPrompt}` : userPrompt;
+
+    // ─── Auto Live-Search (Tavily if configured, else Gemini Search Grounding) ─
+    const needsLiveSearch =
+      !hasAttachedImage &&
+      /\b(latest|today|news|price|live|current|weather|score|recent|update|release|2025|2026|version|docs)\b/i.test(
+        userPrompt
+      );
+
+    if (needsLiveSearch) {
+      const tavilyContext = await fetchTavilySearchContext(userPrompt);
+      if (tavilyContext) {
+        systemPrompt += `\n\n--- LIVE WEB SEARCH RESULTS (Tavily) ---\n${tavilyContext}\n--- END LIVE WEB SEARCH ---`;
+      }
+    }
 
     // Detect if live web search should be grounded (current events, live facts, search queries, or general queries without attached image)
     const lowerPrompt = userPrompt.toLowerCase();
@@ -758,10 +888,13 @@ User Goal: ${userPrompt}`;
           }
 
           await persistChatTurn(deviceId, targetConvId, persistedUserText, fullText);
-          // Save to Supabase chat_messages for signed-in users
+          // Save to Supabase chat_messages & extract persistent user memory
           if (userEmail && fullText) {
             saveChatMessage(userEmail, "user", persistedUserText).catch(() => {});
             saveChatMessage(userEmail, "assistant", fullText).catch(() => {});
+            extractAndPersistUserMemory(userEmail, persistedUserText, fullText, byokKey).catch(
+              () => {}
+            );
           }
           controller.enqueue(
             encoder.encode(
@@ -793,10 +926,13 @@ User Goal: ${userPrompt}`;
       isGroundingCandidate
     );
     await persistChatTurn(deviceId, targetConvId, persistedUserText, responseText);
-    // Save to Supabase chat_messages for signed-in users
+    // Save to Supabase chat_messages & extract persistent user memory
     if (userEmail && responseText) {
       saveChatMessage(userEmail, "user", persistedUserText).catch(() => {});
       saveChatMessage(userEmail, "assistant", responseText).catch(() => {});
+      extractAndPersistUserMemory(userEmail, persistedUserText, responseText, byokKey).catch(
+        () => {}
+      );
     }
 
     return NextResponse.json(
