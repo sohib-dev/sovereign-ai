@@ -1,15 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import * as THREE from "three";
 import { useAppStore } from "@/lib/store";
-
-interface Node3D {
-  x: number;
-  y: number;
-  z: number;
-  pulseOffset: number;
-  isInner: boolean;
-}
 
 interface HolographicBrainProps {
   size?: number;
@@ -17,205 +10,208 @@ interface HolographicBrainProps {
 }
 
 export default function HolographicBrain({
-  size = 180,
+  size = 260,
   className = "",
 }: HolographicBrainProps) {
   const { themeMode } = useAppStore();
   const isDark = themeMode === "dark";
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const pointerRef = useRef({ targetRx: 0.25, targetRy: 0, rx: 0.25, ry: 0, hovering: false });
+  const containerRef = useRef<HTMLDivElement>(null);
+  const pointerRef = useRef({ targetRx: 0.18, targetRy: 0, hovering: false });
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const container = containerRef.current;
+    if (!container) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = size * dpr;
-    canvas.height = size * dpr;
-    ctx.scale(dpr, dpr);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+    camera.position.z = 4.6;
 
-    // Build 3D Fibonacci-sphere brain nodes (outer cortex + inner core)
-    const nodes: Node3D[] = [];
-    const outerCount = 54;
-    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    const renderer = new THREE.WebGLRenderer({
+      alpha: true,
+      antialias: true,
+      powerPreference: "high-performance",
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(size, size);
+    container.innerHTML = "";
+    container.appendChild(renderer.domElement);
 
-    for (let i = 0; i < outerCount; i++) {
-      const y = 1 - (i / (outerCount - 1)) * 2;
-      const radiusAtY = Math.sqrt(1 - y * y);
-      const theta = goldenAngle * i;
-      // Subtle brain-hemisphere pinch along x=0
-      const xRaw = Math.cos(theta) * radiusAtY;
-      const zRaw = Math.sin(theta) * radiusAtY;
-      const hemisphereScale = 0.88 + 0.14 * Math.abs(xRaw);
-      nodes.push({
-        x: xRaw * hemisphereScale,
-        y: y * 0.86,
-        z: zRaw * 1.04,
-        pulseOffset: i * 0.37,
-        isInner: false,
-      });
+    const brainGroup = new THREE.Group();
+    scene.add(brainGroup);
+
+    // ─── 1. Left & Right Brain Hemispheres (1,600+ glowing synaptic particles) ─
+    const particleCount = 1640;
+    const positions = new Float32Array(particleCount * 3);
+    const colors = new Float32Array(particleCount * 3);
+    const hubPoints: THREE.Vector3[] = [];
+
+    const cyanColor = new THREE.Color("#22d3ee");
+    const goldColor = new THREE.Color("#f59e0b");
+    const blueColor = new THREE.Color("#38bdf8");
+
+    for (let i = 0; i < particleCount; i++) {
+      const isLeft = i % 2 === 0;
+      const side = isLeft ? -1 : 1;
+
+      const u = Math.random();
+      const v = Math.random();
+      const theta = 2 * Math.PI * u;
+      const phi = Math.acos(2 * v - 1);
+
+      const isCore = i % 5 === 0;
+      const rBase = isCore ? 0.45 + Math.random() * 0.45 : 0.88 + Math.random() * 0.18;
+
+      let x = Math.sin(phi) * Math.cos(theta) * rBase;
+      let y = Math.cos(phi) * rBase * 0.82;
+      let z = Math.sin(phi) * Math.sin(theta) * rBase * 1.16;
+
+      // Medial fissure separation between left & right hemispheres
+      x = Math.abs(x) * 0.62 * side + side * 0.14;
+
+      // Subtle cortical fold ridges
+      const fold = 1 + 0.06 * Math.sin(theta * 5) * Math.cos(phi * 4);
+      x *= fold;
+      y *= fold;
+      z *= fold;
+
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+
+      if (i % 18 === 0) {
+        hubPoints.push(new THREE.Vector3(x, y, z));
+      }
+
+      const mix = (Math.sin(i * 0.31) + 1) * 0.5;
+      const c =
+        i % 4 === 0
+          ? goldColor
+          : cyanColor.clone().lerp(blueColor, mix);
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
     }
 
-    // Inner synaptic core nodes
-    for (let i = 0; i < 16; i++) {
-      const y = 1 - (i / 15) * 2;
-      const r = Math.sqrt(1 - y * y) * 0.48;
-      const theta = goldenAngle * i * 1.7;
-      nodes.push({
-        x: Math.cos(theta) * r,
-        y: y * 0.48,
-        z: Math.sin(theta) * r,
-        pulseOffset: i * 0.6,
-        isInner: true,
-      });
-    }
+    const particleGeom = new THREE.BufferGeometry();
+    particleGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    particleGeom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
-    // Precompute synaptic connections (nearest neighbors)
-    const edges: Array<[number, number]> = [];
-    for (let i = 0; i < nodes.length; i++) {
-      for (let j = i + 1; j < nodes.length; j++) {
-        const dx = nodes[i].x - nodes[j].x;
-        const dy = nodes[i].y - nodes[j].y;
-        const dz = nodes[i].z - nodes[j].z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (dist < 0.56) {
-          edges.push([i, j]);
+    const particleMat = new THREE.PointsMaterial({
+      size: 0.042,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const brainPoints = new THREE.Points(particleGeom, particleMat);
+    brainGroup.add(brainPoints);
+
+    // ─── 2. Pulsing Neural Pathways (Synaptic Connections) ──────────────────
+    const lineVertices: number[] = [];
+    const lineColors: number[] = [];
+    for (let i = 0; i < hubPoints.length; i++) {
+      for (let j = i + 1; j < hubPoints.length; j++) {
+        const dist = hubPoints[i].distanceTo(hubPoints[j]);
+        if (dist < 0.72) {
+          lineVertices.push(
+            hubPoints[i].x,
+            hubPoints[i].y,
+            hubPoints[i].z,
+            hubPoints[j].x,
+            hubPoints[j].y,
+            hubPoints[j].z
+          );
+          const c = (i + j) % 3 === 0 ? goldColor : cyanColor;
+          lineColors.push(c.r, c.g, c.b, c.r, c.g, c.b);
         }
       }
     }
 
+    const lineGeom = new THREE.BufferGeometry();
+    lineGeom.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(lineVertices, 3)
+    );
+    lineGeom.setAttribute(
+      "color",
+      new THREE.Float32BufferAttribute(lineColors, 3)
+    );
+    const lineMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+    });
+    const neuralLines = new THREE.LineSegments(lineGeom, lineMat);
+    brainGroup.add(neuralLines);
+
+    // ─── 3. Orbiting 3D Holographic Rings ───────────────────────────────────
+    const ringGroup = new THREE.Group();
+    scene.add(ringGroup);
+
+    const createRing = (radius: number, colorHex: string, tiltX: number, tiltZ: number) => {
+      const geom = new THREE.TorusGeometry(radius, 0.009, 8, 96);
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.rotation.x = tiltX;
+      mesh.rotation.z = tiltZ;
+      ringGroup.add(mesh);
+      return mesh;
+    };
+
+    const ring1 = createRing(1.48, "#22d3ee", Math.PI / 2.6, 0.35);
+    const ring2 = createRing(1.64, "#f59e0b", -Math.PI / 3.1, -0.5);
+    const ring3 = createRing(1.36, "#38bdf8", Math.PI / 5, 1.1);
+
+    // ─── Animation Loop ─────────────────────────────────────────────────────
     let animId = 0;
     let time = 0;
 
-    const project = (x: number, y: number, z: number, rx: number, ry: number, scale: number) => {
-      // Rotate Y
-      const cosY = Math.cos(ry);
-      const sinY = Math.sin(ry);
-      const x1 = x * cosY - z * sinY;
-      const z1 = x * sinY + z * cosY;
-
-      // Rotate X
-      const cosX = Math.cos(rx);
-      const sinX = Math.sin(rx);
-      const y2 = y * cosX - z1 * sinX;
-      const z2 = y * sinX + z1 * cosX;
-
-      const perspective = 3.2 / (3.2 - z2);
-      return {
-        px: size / 2 + x1 * scale * perspective,
-        py: size / 2 + y2 * scale * perspective,
-        depth: z2,
-        scale: perspective,
-      };
-    };
-
-    const drawOrbitalRing = (
-      tiltX: number,
-      tiltZ: number,
-      ringRadius: number,
-      phase: number,
-      color: string,
-      alpha: number
-    ) => {
-      ctx.save();
-      ctx.beginPath();
-      const steps = 48;
-      for (let s = 0; s <= steps; s++) {
-        const a = (s / steps) * Math.PI * 2;
-        const rx0 = Math.cos(a) * ringRadius;
-        const ry0 = Math.sin(a) * ringRadius * Math.cos(tiltX);
-        const rz0 = Math.sin(a) * ringRadius * Math.sin(tiltX);
-
-        const rx1 = rx0 * Math.cos(tiltZ) - ry0 * Math.sin(tiltZ);
-        const ry1 = rx0 * Math.sin(tiltZ) + ry0 * Math.cos(tiltZ);
-
-        const p = project(rx1, ry1, rz0, pointerRef.current.rx * 0.4, pointerRef.current.ry * 0.4 + phase, size * 0.34);
-        if (s === 0) ctx.moveTo(p.px, p.py);
-        else ctx.lineTo(p.px, p.py);
-      }
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = alpha;
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-      ctx.restore();
-    };
-
-    const render = () => {
-      time += 0.018;
-      ctx.clearRect(0, 0, size, size);
+    const animate = () => {
+      animId = requestAnimationFrame(animate);
+      time += 0.016;
 
       const ptr = pointerRef.current;
       if (!ptr.hovering) {
-        ptr.targetRy += 0.009;
-      }
-      ptr.rx += (ptr.targetRx - ptr.rx) * 0.08;
-      ptr.ry += (ptr.targetRy - ptr.ry) * 0.08;
-
-      const primaryColor = isDark ? "#F59E0B" : "#2563EB"; // Gold/Amber vs Cobalt Blue
-      const secondaryColor = isDark ? "#22D3EE" : "#06B6D4"; // Neon Cyan
-      const coreGlow = isDark ? "rgba(245, 158, 11, 0.22)" : "rgba(37, 99, 235, 0.16)";
-
-      // Ambient core glow
-      const grad = ctx.createRadialGradient(
-        size / 2,
-        size / 2,
-        4,
-        size / 2,
-        size / 2,
-        size * 0.44
-      );
-      grad.addColorStop(0, coreGlow);
-      grad.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, size, size);
-
-      // Draw 3 J.A.R.V.I.S. orbital rings
-      drawOrbitalRing(1.05, 0.4, 1.24, time * 0.6, secondaryColor, isDark ? 0.38 : 0.35);
-      drawOrbitalRing(-0.9, -0.5, 1.32, -time * 0.45, primaryColor, isDark ? 0.35 : 0.32);
-      drawOrbitalRing(0.3, 1.2, 1.18, time * 0.8, secondaryColor, isDark ? 0.25 : 0.22);
-
-      // Project all nodes
-      const projected = nodes.map((n) => ({
-        ...n,
-        ...project(n.x, n.y, n.z, ptr.rx, ptr.ry, size * 0.31),
-      }));
-
-      // Draw synaptic pathways
-      ctx.lineWidth = 0.85;
-      for (const [i, j] of edges) {
-        const a = projected[i];
-        const b = projected[j];
-        const avgDepth = (a.depth + b.depth) / 2;
-        const alpha = Math.max(0.08, Math.min(0.65, (avgDepth + 1.1) * 0.32));
-        ctx.strokeStyle = i % 3 === 0 ? primaryColor : secondaryColor;
-        ctx.globalAlpha = alpha;
-        ctx.beginPath();
-        ctx.moveTo(a.px, a.py);
-        ctx.lineTo(b.px, b.py);
-        ctx.stroke();
+        ptr.targetRy += 0.0065;
       }
 
-      // Draw glowing synaptic nodes sorted by depth
-      const sorted = [...projected].sort((a, b) => a.depth - b.depth);
-      for (const node of sorted) {
-        const pulse = 0.75 + 0.35 * Math.sin(time * 2.5 + node.pulseOffset);
-        const radius = (node.isInner ? 2.3 : 1.75) * node.scale * pulse;
-        ctx.globalAlpha = Math.max(0.25, Math.min(0.98, (node.depth + 1.2) * 0.48));
-        ctx.fillStyle = node.isInner ? primaryColor : secondaryColor;
-        ctx.beginPath();
-        ctx.arc(node.px, node.py, radius, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      brainGroup.rotation.x += (ptr.targetRx - brainGroup.rotation.x) * 0.07;
+      brainGroup.rotation.y += (ptr.targetRy - brainGroup.rotation.y) * 0.07;
 
-      ctx.globalAlpha = 1;
-      animId = requestAnimationFrame(render);
+      lineMat.opacity = 0.28 + 0.18 * Math.sin(time * 2.4);
+      particleMat.size = 0.039 + 0.006 * Math.sin(time * 3.0);
+
+      ring1.rotation.z += 0.007;
+      ring2.rotation.y -= 0.005;
+      ring3.rotation.x += 0.004;
+
+      renderer.render(scene, camera);
     };
 
-    animId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(animId);
-  }, [isDark, size]);
+    animate();
+
+    return () => {
+      cancelAnimationFrame(animId);
+      particleGeom.dispose();
+      particleMat.dispose();
+      lineGeom.dispose();
+      lineMat.dispose();
+      ringGroup.children.forEach((c) => {
+        const m = c as THREE.Mesh;
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+      });
+      renderer.dispose();
+    };
+  }, [size]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -237,15 +233,15 @@ export default function HolographicBrain({
       style={{ width: size, height: size }}
       className={`relative rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing select-none transition-all duration-300 ${
         isDark
-          ? "bg-[#07070c]/85 border border-amber-500/25 shadow-[0_0_40px_rgba(245,158,11,0.18)]"
-          : "bg-white/75 backdrop-blur-md border border-sky-200/80 shadow-[0_8px_30px_rgba(37,99,235,0.14)]"
+          ? "bg-[#050814]/95 border border-cyan-400/30 shadow-[0_0_60px_rgba(34,211,238,0.22),0_0_30px_rgba(245,158,11,0.18)]"
+          : "bg-[#070b18]/95 border-2 border-cyan-400/45 shadow-[0_18px_50px_rgba(6,182,212,0.28),0_0_0_6px_rgba(255,255,255,0.65)]"
       } ${className}`}
-      title="Interactive 3D Holographic AI Core (move cursor to rotate)"
+      title="Interactive 3D Holographic Neural Core (move cursor or touch to rotate)"
     >
-      <canvas
-        ref={canvasRef}
+      <div
+        ref={containerRef}
         style={{ width: size, height: size }}
-        className="rounded-full pointer-events-none"
+        className="rounded-full overflow-hidden pointer-events-none"
       />
     </div>
   );
