@@ -691,6 +691,41 @@ User Goal: ${userPrompt}`;
         model === "general" ||
         !model);
 
+    const isComplexCodingMathOrLogic =
+      !hasAttachedImage &&
+      (model === "coder" ||
+        /\b(code|function|algorithm|bug|debug|typescript|javascript|python|sql|regex|calculate|equation|integral|derivative|probability|logic|puzzle|optimize|complexity|refactor|api|react|next\.js|error|fix)\b/i.test(
+          userPrompt
+        ));
+
+    if (isComplexCodingMathOrLogic) {
+      try {
+        const verificationPrompt = `Analyze this user request internally before answering:
+"${userPrompt}"
+
+1. Plan the exact solution step-by-step.
+2. Check for any syntax errors, TypeScript/runtime edge cases, off-by-one bugs, or math/logic calculation mistakes.
+3. Output a concise internal verified blueprint (max 180 words) that guarantees a bug-free, accurate final answer.`;
+
+        const internalBlueprint = await chatWithGemini(
+          [{ role: "user", content: verificationPrompt }],
+          "You are an internal verification engine. Be concise and catch all edge cases.",
+          byokKey,
+          false
+        );
+
+        if (
+          internalBlueprint &&
+          !internalBlueprint.includes("Task Processed Successfully") &&
+          !internalBlueprint.includes("⚠️")
+        ) {
+          systemPrompt += `\n\n--- INTERNAL VERIFIED SOLUTION BLUEPRINT (DO NOT EXPOSE THIS SCRATCHPAD; OUTPUT ONLY THE CLEAN VERIFIED FINAL ANSWER) ---\n${internalBlueprint}\n--- END BLUEPRINT ---`;
+        }
+      } catch {
+        // Non-fatal: proceed with standard generation
+      }
+    }
+
     if (wantsStream) {
       const encoder = new TextEncoder();
       const sseStream = new ReadableStream({
