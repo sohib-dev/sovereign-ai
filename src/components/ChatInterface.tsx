@@ -215,8 +215,17 @@ export default function ChatInterface() {
 
   const isDark = themeMode === "dark";
 
-  // Always start on a fresh empty New Chat screen on mount/refresh
+  // Always start on a fresh empty New Chat screen on mount/refresh,
+  // and skip Stage 1/2 intro if already completed in this browser session
   useEffect(() => {
+    try {
+      if (sessionStorage.getItem("sovereign_intro_completed") === "true") {
+        setWelcomeStep(3);
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     setCurrentConversation(null);
     clearMessages();
     setMessages([]);
@@ -1102,12 +1111,15 @@ Include:
       {/* ─── STAGE 1: Full-Screen 3D Holographic Brain Intro ─────────────────── */}
       {messages.length === 0 && welcomeStep === 1 && (
         <div
-          className={`fixed inset-0 z-50 flex flex-col items-center justify-center p-6 text-center animate-fade-in transition-colors duration-300 ${
+          className={`fixed inset-0 z-50 flex flex-col items-center justify-end pb-14 sm:pb-16 p-6 text-center animate-fade-in transition-colors duration-300 ${
             isDark
               ? "bg-[#05050a] text-white"
               : "bg-gradient-to-br from-[#fff5f7] via-[#f8fafc] to-[#eef6ff] text-slate-900"
           }`}
         >
+          {/* Full-screen 100vw x 100vh 3D Holographic Neural Brain */}
+          <HolographicBrain isDarkMode={isDark} />
+
           {/* Top-Right Sleek Light / Dark Mode Toggle */}
           <button
             type="button"
@@ -1115,7 +1127,7 @@ Include:
               playButtonPop();
               toggleTheme();
             }}
-            className={`fixed top-5 right-5 flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-all cursor-pointer ${
+            className={`fixed top-5 right-5 z-20 flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-all cursor-pointer ${
               isDark
                 ? "bg-white/10 hover:bg-white/15 border-amber-500/30 text-amber-300"
                 : "bg-white/90 hover:bg-white border-slate-200 text-slate-700 shadow-sm"
@@ -1134,28 +1146,34 @@ Include:
             )}
           </button>
 
-          <HolographicBrain size={260} className="mb-8 scale-90 sm:scale-100" />
-
-          <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight mb-2.5">
-            Welcome to Sovereign AI
-          </h1>
-          <p
-            className={`text-xs sm:text-sm font-semibold mb-8 ${
-              isDark ? "text-amber-300" : "text-blue-600"
+          <div
+            className={`relative z-10 flex flex-col items-center px-7 py-5 rounded-3xl border backdrop-blur-md transition-colors ${
+              isDark
+                ? "bg-[#05050a]/65 border-cyan-400/20 shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
+                : "bg-white/75 border-sky-200/80 shadow-[0_12px_36px_rgba(37,99,235,0.12)]"
             }`}
           >
-            Created by Sohib • Autonomous Cognitive Execution Engine
-          </p>
+            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight mb-2">
+              Welcome to Sovereign AI
+            </h1>
+            <p
+              className={`text-xs sm:text-sm font-semibold mb-5 ${
+                isDark ? "text-amber-300" : "text-blue-600"
+              }`}
+            >
+              Created by Sohib • Autonomous Cognitive Execution Engine
+            </p>
 
-          <Interactive3DButton
-            variant="primary"
-            glowColor={isDark ? "purple" : "rose"}
-            onClick={() => setWelcomeStep(2)}
-            className="!px-8 !py-3.5 !text-sm !rounded-full shadow-xl"
-          >
-            <span>Continue</span>
-            <ArrowRight className="w-4 h-4" />
-          </Interactive3DButton>
+            <Interactive3DButton
+              variant="primary"
+              glowColor={isDark ? "purple" : "rose"}
+              onClick={() => setWelcomeStep(2)}
+              className="!px-8 !py-3.5 !text-sm !rounded-full shadow-xl"
+            >
+              <span>Continue</span>
+              <ArrowRight className="w-4 h-4" />
+            </Interactive3DButton>
+          </div>
         </div>
       )}
 
@@ -1164,10 +1182,67 @@ Include:
         <div
           className={`fixed inset-0 z-50 overflow-y-auto flex flex-col items-center justify-center p-6 text-center animate-fade-in-up transition-colors duration-300 ${
             isDark
-              ? "bg-[#06060c] text-white"
-              : "bg-gradient-to-br from-[#fff5f7] via-[#f8fafc] to-[#eef6ff] text-slate-900"
+              ? "bg-[#05060e] text-white"
+              : "bg-gradient-to-br from-[#f8fafc] via-[#fff5f7] to-[#eef6ff] text-slate-900"
           }`}
         >
+          {/* Futuristic Spatial Background: Holographic Grid + Ambient Orbs + Floating Particles */}
+          <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
+            {/* Subtle Holographic Grid */}
+            <div
+              className="absolute inset-0 opacity-35"
+              style={{
+                backgroundImage: isDark
+                  ? "linear-gradient(to right, rgba(34,211,238,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(34,211,238,0.12) 1px, transparent 1px)"
+                  : "linear-gradient(to right, rgba(37,99,235,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(37,99,235,0.08) 1px, transparent 1px)",
+                backgroundSize: "48px 48px",
+              }}
+            />
+            {/* Ambient Radial Glow Orbs */}
+            <div
+              className={`absolute -top-24 -left-24 w-96 h-96 rounded-full blur-3xl animate-pulse ${
+                isDark ? "bg-cyan-500/20" : "bg-sky-300/35"
+              }`}
+            />
+            <div
+              className={`absolute -bottom-24 -right-24 w-96 h-96 rounded-full blur-3xl animate-pulse ${
+                isDark ? "bg-amber-500/15" : "bg-rose-300/30"
+              }`}
+            />
+            <div
+              className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[520px] h-[520px] rounded-full blur-3xl ${
+                isDark ? "bg-purple-600/10" : "bg-indigo-200/25"
+              }`}
+            />
+            {/* Floating Spatial Particles */}
+            {[
+              { top: "14%", left: "18%", delay: "0s" },
+              { top: "24%", left: "82%", delay: "1.1s" },
+              { top: "72%", left: "12%", delay: "0.7s" },
+              { top: "78%", left: "86%", delay: "1.6s" },
+              { top: "48%", left: "6%", delay: "2.1s" },
+              { top: "42%", left: "92%", delay: "0.4s" },
+            ].map((pt, idx) => (
+              <span
+                key={idx}
+                style={{
+                  top: pt.top,
+                  left: pt.left,
+                  animation: `floatCard 4.5s ease-in-out ${pt.delay} infinite`,
+                }}
+                className={`absolute w-2 h-2 rounded-full ${
+                  isDark
+                    ? idx % 2 === 0
+                      ? "bg-cyan-400/60 shadow-[0_0_12px_rgba(34,211,238,0.8)]"
+                      : "bg-amber-400/60 shadow-[0_0_12px_rgba(245,158,11,0.8)]"
+                    : idx % 2 === 0
+                    ? "bg-blue-500/40 shadow-[0_0_10px_rgba(37,99,235,0.45)]"
+                    : "bg-rose-500/40 shadow-[0_0_10px_rgba(244,63,94,0.45)]"
+                }`}
+              />
+            ))}
+          </div>
+
           {/* Top-Right Sleek Light / Dark Mode Toggle */}
           <button
             type="button"
@@ -1175,7 +1250,7 @@ Include:
               playButtonPop();
               toggleTheme();
             }}
-            className={`fixed top-5 right-5 flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-all cursor-pointer ${
+            className={`fixed top-5 right-5 z-20 flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-all cursor-pointer ${
               isDark
                 ? "bg-white/10 hover:bg-white/15 border-amber-500/30 text-amber-300"
                 : "bg-white/90 hover:bg-white border-slate-200 text-slate-700 shadow-sm"
@@ -1194,7 +1269,7 @@ Include:
             )}
           </button>
 
-          <div className="mb-7 max-w-xl">
+          <div className="relative z-10 mb-7 max-w-xl">
             <span
               className={`inline-block text-[11px] font-bold px-3 py-1 rounded-full border mb-3 ${
                 isDark
@@ -1212,13 +1287,16 @@ Include:
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 w-full max-w-3xl">
+          <div className="relative z-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 w-full max-w-3xl">
             {[
               {
                 title: "AI Chat",
                 desc: "Multi-step reasoning, live search & persistent memory",
                 icon: MessageSquare,
                 accent: isDark ? "text-amber-400" : "text-blue-600",
+                glowClass: isDark
+                  ? "border-amber-400/35 hover:border-amber-300 shadow-[0_10px_30px_rgba(245,158,11,0.16)] hover:shadow-[0_18px_40px_rgba(245,158,11,0.32)]"
+                  : "border-blue-200/90 hover:border-blue-400 shadow-[0_10px_28px_rgba(37,99,235,0.12)] hover:shadow-[0_18px_38px_rgba(37,99,235,0.24)]",
                 action: () => {
                   setWelcomeStep(3);
                   setTimeout(() => textareaRef.current?.focus(), 60);
@@ -1228,14 +1306,20 @@ Include:
                 title: "WhatsApp Bot",
                 desc: "Local client finder & 1-click WhatsApp pitch",
                 icon: MessageCircle,
-                accent: "text-emerald-600",
+                accent: "text-emerald-500",
+                glowClass: isDark
+                  ? "border-emerald-400/35 hover:border-emerald-300 shadow-[0_10px_30px_rgba(16,185,129,0.16)] hover:shadow-[0_18px_40px_rgba(16,185,129,0.32)]"
+                  : "border-emerald-200/90 hover:border-emerald-400 shadow-[0_10px_28px_rgba(16,185,129,0.12)] hover:shadow-[0_18px_38px_rgba(16,185,129,0.24)]",
                 action: () => router.push("/whatsapp"),
               },
               {
                 title: "Image Studio",
                 desc: "Generate high-res AI visuals & brand assets",
                 icon: Sparkles,
-                accent: isDark ? "text-purple-400" : "text-rose-600",
+                accent: isDark ? "text-fuchsia-400" : "text-rose-600",
+                glowClass: isDark
+                  ? "border-fuchsia-400/35 hover:border-fuchsia-300 shadow-[0_10px_30px_rgba(217,70,239,0.16)] hover:shadow-[0_18px_40px_rgba(217,70,239,0.32)]"
+                  : "border-rose-200/90 hover:border-rose-400 shadow-[0_10px_28px_rgba(244,63,94,0.12)] hover:shadow-[0_18px_38px_rgba(244,63,94,0.24)]",
                 action: () => router.push("/images"),
               },
               {
@@ -1243,43 +1327,58 @@ Include:
                 desc: "Quick Demo & 3D Pro Studio live websites",
                 icon: Globe,
                 accent: isDark ? "text-cyan-400" : "text-indigo-600",
+                glowClass: isDark
+                  ? "border-cyan-400/35 hover:border-cyan-300 shadow-[0_10px_30px_rgba(34,211,238,0.16)] hover:shadow-[0_18px_40px_rgba(34,211,238,0.32)]"
+                  : "border-indigo-200/90 hover:border-indigo-400 shadow-[0_10px_28px_rgba(79,70,229,0.12)] hover:shadow-[0_18px_38px_rgba(79,70,229,0.24)]",
                 action: () => router.push("/websites"),
               },
               {
                 title: "Integrations",
                 desc: "Connect Gmail, Calendar & external tools",
                 icon: Layers,
-                accent: isDark ? "text-fuchsia-400" : "text-amber-600",
+                accent: isDark ? "text-purple-400" : "text-amber-600",
+                glowClass: isDark
+                  ? "border-purple-400/35 hover:border-purple-300 shadow-[0_10px_30px_rgba(168,85,247,0.16)] hover:shadow-[0_18px_40px_rgba(168,85,247,0.32)]"
+                  : "border-amber-200/90 hover:border-amber-400 shadow-[0_10px_28px_rgba(245,158,11,0.12)] hover:shadow-[0_18px_38px_rgba(245,158,11,0.24)]",
                 action: () => router.push("/integrations"),
               },
               {
                 title: "Config & Settings",
                 desc: "API keys, voice preferences & founder mode",
                 icon: Settings,
-                accent: isDark ? "text-zinc-300" : "text-slate-600",
+                accent: isDark ? "text-sky-400" : "text-slate-700",
+                glowClass: isDark
+                  ? "border-sky-400/35 hover:border-sky-300 shadow-[0_10px_30px_rgba(56,189,248,0.16)] hover:shadow-[0_18px_40px_rgba(56,189,248,0.32)]"
+                  : "border-slate-300/90 hover:border-slate-400 shadow-[0_10px_28px_rgba(15,23,42,0.08)] hover:shadow-[0_18px_38px_rgba(15,23,42,0.16)]",
                 action: () => router.push("/settings"),
               },
-            ].map((card) => {
+            ].map((card, idx) => {
               const Icon = card.icon;
               return (
                 <button
                   key={card.title}
                   type="button"
+                  style={{
+                    animation: `floatCard 5.2s ease-in-out ${idx * 0.35}s infinite`,
+                  }}
                   onClick={() => {
                     playButtonPop();
+                    try {
+                      sessionStorage.setItem("sovereign_intro_completed", "true");
+                    } catch {
+                      // ignore
+                    }
                     card.action();
                   }}
-                  className={`group text-left p-5 rounded-3xl border backdrop-blur-xl transition-all duration-200 hover:-translate-y-1.5 hover:shadow-xl active:scale-[0.98] cursor-pointer ${
-                    isDark
-                      ? "bg-[#12121b]/85 border-purple-500/25 hover:border-amber-400/50 shadow-[0_12px_30px_rgba(0,0,0,0.5)]"
-                      : "bg-white/85 border-slate-200/90 hover:border-blue-300 shadow-[0_8px_25px_rgba(15,23,42,0.06)]"
-                  }`}
+                  className={`group text-left p-5 rounded-3xl border backdrop-blur-xl transition-all duration-200 hover:-translate-y-2 active:scale-[0.98] cursor-pointer ${
+                    isDark ? "bg-[#111320]/85" : "bg-white/85"
+                  } ${card.glowClass}`}
                 >
                   <div className="flex items-center justify-between mb-3">
                     <div
                       className={`p-2.5 rounded-2xl border ${
                         isDark
-                          ? "bg-white/5 border-purple-500/20"
+                          ? "bg-white/5 border-white/10"
                           : "bg-slate-50 border-slate-200/80"
                       }`}
                     >

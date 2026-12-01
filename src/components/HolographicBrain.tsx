@@ -5,26 +5,30 @@ import * as THREE from "three";
 import { useAppStore } from "@/lib/store";
 
 interface HolographicBrainProps {
+  isDarkMode?: boolean;
   size?: number;
   className?: string;
 }
 
 export default function HolographicBrain({
-  size = 260,
+  isDarkMode,
   className = "",
 }: HolographicBrainProps) {
   const { themeMode } = useAppStore();
-  const isDark = themeMode === "dark";
+  const isDark = typeof isDarkMode === "boolean" ? isDarkMode : themeMode === "dark";
   const containerRef = useRef<HTMLDivElement>(null);
-  const pointerRef = useRef({ targetRx: 0.18, targetRy: 0, hovering: false });
+  const pointerRef = useRef({ targetRx: 0.14, targetRy: 0, hovering: false });
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-    camera.position.z = 4.6;
+    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
+    camera.position.z = width < 640 ? 6.2 : 5.0;
 
     const renderer = new THREE.WebGLRenderer({
       alpha: true,
@@ -32,44 +36,54 @@ export default function HolographicBrain({
       powerPreference: "high-performance",
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(size, size);
+    renderer.setSize(width, height);
+    renderer.setClearColor(0x000000, 0);
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    const brainGroup = new THREE.Group();
-    scene.add(brainGroup);
+    const rootGroup = new THREE.Group();
+    // Slight upward offset so the 3D brain sits gracefully behind/above the center CTA
+    rootGroup.position.y = width < 640 ? 0.35 : 0.25;
+    scene.add(rootGroup);
 
-    // ─── 1. Left & Right Brain Hemispheres (1,600+ glowing synaptic particles) ─
-    const particleCount = 1640;
+    const brainGroup = new THREE.Group();
+    rootGroup.add(brainGroup);
+
+    // Theme-adaptive palette & blending
+    const blending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
+    const primaryHex = isDark ? "#f59e0b" : "#1d4ed8"; // Ultron Gold vs Electric Cobalt
+    const secondaryHex = isDark ? "#22d3ee" : "#0891b2"; // Neon Cyan vs Vibrant Cyan
+    const tertiaryHex = isDark ? "#fbbf24" : "#4338ca"; // Warm Amber vs Royal Indigo
+
+    const primaryColor = new THREE.Color(primaryHex);
+    const secondaryColor = new THREE.Color(secondaryHex);
+    const tertiaryColor = new THREE.Color(tertiaryHex);
+
+    // ─── 1. Left & Right Brain Hemispheres (1,800+ glowing synaptic particles) ─
+    const particleCount = 1850;
     const positions = new Float32Array(particleCount * 3);
     const colors = new Float32Array(particleCount * 3);
     const hubPoints: THREE.Vector3[] = [];
 
-    const cyanColor = new THREE.Color("#22d3ee");
-    const goldColor = new THREE.Color("#f59e0b");
-    const blueColor = new THREE.Color("#38bdf8");
-
     for (let i = 0; i < particleCount; i++) {
-      const isLeft = i % 2 === 0;
-      const side = isLeft ? -1 : 1;
-
+      const side = i % 2 === 0 ? -1 : 1;
       const u = Math.random();
       const v = Math.random();
       const theta = 2 * Math.PI * u;
       const phi = Math.acos(2 * v - 1);
 
       const isCore = i % 5 === 0;
-      const rBase = isCore ? 0.45 + Math.random() * 0.45 : 0.88 + Math.random() * 0.18;
+      const rBase = isCore ? 0.42 + Math.random() * 0.48 : 0.92 + Math.random() * 0.2;
 
       let x = Math.sin(phi) * Math.cos(theta) * rBase;
       let y = Math.cos(phi) * rBase * 0.82;
-      let z = Math.sin(phi) * Math.sin(theta) * rBase * 1.16;
+      let z = Math.sin(phi) * Math.sin(theta) * rBase * 1.18;
 
-      // Medial fissure separation between left & right hemispheres
-      x = Math.abs(x) * 0.62 * side + side * 0.14;
+      // Anatomical medial fissure separation
+      x = Math.abs(x) * 0.64 * side + side * 0.14;
 
-      // Subtle cortical fold ridges
-      const fold = 1 + 0.06 * Math.sin(theta * 5) * Math.cos(phi * 4);
+      // Cortical gyri fold ridges
+      const fold = 1 + 0.065 * Math.sin(theta * 5) * Math.cos(phi * 4);
       x *= fold;
       y *= fold;
       z *= fold;
@@ -78,15 +92,15 @@ export default function HolographicBrain({
       positions[i * 3 + 1] = y;
       positions[i * 3 + 2] = z;
 
-      if (i % 18 === 0) {
+      if (i % 19 === 0) {
         hubPoints.push(new THREE.Vector3(x, y, z));
       }
 
-      const mix = (Math.sin(i * 0.31) + 1) * 0.5;
+      const mix = (Math.sin(i * 0.29) + 1) * 0.5;
       const c =
-        i % 4 === 0
-          ? goldColor
-          : cyanColor.clone().lerp(blueColor, mix);
+        i % 3 === 0
+          ? primaryColor
+          : secondaryColor.clone().lerp(tertiaryColor, mix);
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
@@ -97,18 +111,18 @@ export default function HolographicBrain({
     particleGeom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
     const particleMat = new THREE.PointsMaterial({
-      size: 0.042,
+      size: isDark ? 0.044 : 0.046,
       vertexColors: true,
       transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
+      opacity: isDark ? 0.94 : 0.88,
+      blending,
       depthWrite: false,
     });
 
     const brainPoints = new THREE.Points(particleGeom, particleMat);
     brainGroup.add(brainPoints);
 
-    // ─── 2. Pulsing Neural Pathways (Synaptic Connections) ──────────────────
+    // ─── 2. Pulsing Neural Pathways ─────────────────────────────────────────
     const lineVertices: number[] = [];
     const lineColors: number[] = [];
     for (let i = 0; i < hubPoints.length; i++) {
@@ -123,52 +137,198 @@ export default function HolographicBrain({
             hubPoints[j].y,
             hubPoints[j].z
           );
-          const c = (i + j) % 3 === 0 ? goldColor : cyanColor;
+          const c = (i + j) % 3 === 0 ? primaryColor : secondaryColor;
           lineColors.push(c.r, c.g, c.b, c.r, c.g, c.b);
         }
       }
     }
 
     const lineGeom = new THREE.BufferGeometry();
-    lineGeom.setAttribute(
-      "position",
-      new THREE.Float32BufferAttribute(lineVertices, 3)
-    );
-    lineGeom.setAttribute(
-      "color",
-      new THREE.Float32BufferAttribute(lineColors, 3)
-    );
+    lineGeom.setAttribute("position", new THREE.Float32BufferAttribute(lineVertices, 3));
+    lineGeom.setAttribute("color", new THREE.Float32BufferAttribute(lineColors, 3));
+
     const lineMat = new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.42,
-      blending: THREE.AdditiveBlending,
+      opacity: isDark ? 0.45 : 0.35,
+      blending,
     });
-    const neuralLines = new THREE.LineSegments(lineGeom, lineMat);
-    brainGroup.add(neuralLines);
+    brainGroup.add(new THREE.LineSegments(lineGeom, lineMat));
 
-    // ─── 3. Orbiting 3D Holographic Rings ───────────────────────────────────
-    const ringGroup = new THREE.Group();
-    scene.add(ringGroup);
+    // ─── 3. Dense Sci-Fi Holographic Telemetry Rings (J.A.R.V.I.S. / Ultron) ──
+    const hudGroup = new THREE.Group();
+    rootGroup.add(hudGroup);
 
-    const createRing = (radius: number, colorHex: string, tiltX: number, tiltZ: number) => {
-      const geom = new THREE.TorusGeometry(radius, 0.009, 8, 96);
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: 0.48,
-        blending: THREE.AdditiveBlending,
-      });
-      const mesh = new THREE.Mesh(geom, mat);
-      mesh.rotation.x = tiltX;
-      mesh.rotation.z = tiltZ;
-      ringGroup.add(mesh);
-      return mesh;
+    const disposables: Array<{ dispose: () => void }> = [
+      particleGeom,
+      particleMat,
+      lineGeom,
+      lineMat,
+    ];
+
+    // Helper: Segmented glowing energy arc
+    const createArcRing = (
+      radius: number,
+      tube: number,
+      arcCount: number,
+      arcSpan: number,
+      colorHex: string,
+      opacity: number,
+      tiltX: number,
+      tiltY: number
+    ) => {
+      const grp = new THREE.Group();
+      grp.rotation.x = tiltX;
+      grp.rotation.y = tiltY;
+      for (let a = 0; a < arcCount; a++) {
+        const geom = new THREE.TorusGeometry(radius, tube, 6, 36, arcSpan);
+        const mat = new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity,
+          blending,
+        });
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.rotation.z = (a / arcCount) * Math.PI * 2;
+        grp.add(mesh);
+        disposables.push(geom, mat);
+      }
+      hudGroup.add(grp);
+      return grp;
     };
 
-    const ring1 = createRing(1.48, "#22d3ee", Math.PI / 2.6, 0.35);
-    const ring2 = createRing(1.64, "#f59e0b", -Math.PI / 3.1, -0.5);
-    const ring3 = createRing(1.36, "#38bdf8", Math.PI / 5, 1.1);
+    // Helper: Fine degree tick marks ring
+    const createTickRing = (
+      innerR: number,
+      outerR: number,
+      tickCount: number,
+      colorHex: string,
+      opacity: number,
+      tiltX: number,
+      tiltZ: number
+    ) => {
+      const verts: number[] = [];
+      for (let i = 0; i < tickCount; i++) {
+        const ang = (i / tickCount) * Math.PI * 2;
+        const lenBoost = i % 5 === 0 ? 0.08 : 0;
+        verts.push(
+          Math.cos(ang) * innerR,
+          Math.sin(ang) * innerR,
+          0,
+          Math.cos(ang) * (outerR + lenBoost),
+          Math.sin(ang) * (outerR + lenBoost),
+          0
+        );
+      }
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+      const mat = new THREE.LineBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity,
+        blending,
+      });
+      const ticks = new THREE.LineSegments(geom, mat);
+      ticks.rotation.x = tiltX;
+      ticks.rotation.z = tiltZ;
+      hudGroup.add(ticks);
+      disposables.push(geom, mat);
+      return ticks;
+    };
+
+    // Helper: Dashed geometric track + orbiting data nodes
+    const createDashedOrbit = (
+      radius: number,
+      segments: number,
+      nodeCount: number,
+      colorHex: string,
+      tiltX: number,
+      tiltY: number
+    ) => {
+      const grp = new THREE.Group();
+      grp.rotation.x = tiltX;
+      grp.rotation.y = tiltY;
+
+      const pts: number[] = [];
+      for (let i = 0; i < segments; i++) {
+        if (i % 2 === 0) {
+          const a1 = (i / segments) * Math.PI * 2;
+          const a2 = ((i + 0.65) / segments) * Math.PI * 2;
+          pts.push(
+            Math.cos(a1) * radius,
+            Math.sin(a1) * radius,
+            0,
+            Math.cos(a2) * radius,
+            Math.sin(a2) * radius,
+            0
+          );
+        }
+      }
+      const dashGeom = new THREE.BufferGeometry();
+      dashGeom.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+      const dashMat = new THREE.LineBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: isDark ? 0.45 : 0.4,
+        blending,
+      });
+      grp.add(new THREE.LineSegments(dashGeom, dashMat));
+      disposables.push(dashGeom, dashMat);
+
+      // Orbiting data nodes along this track
+      const nodeGeom = new THREE.SphereGeometry(0.038, 10, 10);
+      const nodeMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.92,
+        blending,
+      });
+      disposables.push(nodeGeom, nodeMat);
+      for (let n = 0; n < nodeCount; n++) {
+        const ang = (n / nodeCount) * Math.PI * 2;
+        const orb = new THREE.Mesh(nodeGeom, nodeMat);
+        orb.position.set(Math.cos(ang) * radius, Math.sin(ang) * radius, 0);
+        grp.add(orb);
+      }
+
+      hudGroup.add(grp);
+      return grp;
+    };
+
+    const arcRing1 = createArcRing(1.58, 0.012, 4, Math.PI * 0.34, secondaryHex, isDark ? 0.65 : 0.55, Math.PI / 2.4, 0.3);
+    const arcRing2 = createArcRing(1.82, 0.014, 3, Math.PI * 0.42, primaryHex, isDark ? 0.58 : 0.5, -Math.PI / 3.2, -0.45);
+    const arcRing3 = createArcRing(2.08, 0.008, 6, Math.PI * 0.2, tertiaryHex, isDark ? 0.45 : 0.4, Math.PI / 6, 0.8);
+
+    const tickRing1 = createTickRing(1.9, 1.98, 72, secondaryHex, isDark ? 0.45 : 0.38, Math.PI / 2.8, 0.2);
+    const tickRing2 = createTickRing(1.44, 1.5, 48, primaryHex, isDark ? 0.42 : 0.35, -Math.PI / 2.5, -0.35);
+
+    const dashOrbit1 = createDashedOrbit(1.7, 64, 4, primaryHex, Math.PI / 3.5, 0.6);
+    const dashOrbit2 = createDashedOrbit(2.22, 80, 6, secondaryHex, -Math.PI / 4, -0.4);
+
+    // ─── Resize Handler (100vw x 100vh) ─────────────────────────────────────
+    const handleResize = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.position.z = w < 640 ? 6.2 : 5.0;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    window.addEventListener("resize", handleResize);
+
+    // ─── Mouse & Touch 3D Rotation ──────────────────────────────────────────
+    const onPointerMove = (e: PointerEvent) => {
+      const nx = e.clientX / window.innerWidth - 0.5;
+      const ny = e.clientY / window.innerHeight - 0.5;
+      pointerRef.current.hovering = true;
+      pointerRef.current.targetRy = nx * Math.PI * 1.1;
+      pointerRef.current.targetRx = ny * Math.PI * 0.65;
+    };
+    const onPointerLeave = () => {
+      pointerRef.current.hovering = false;
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerleave", onPointerLeave);
 
     // ─── Animation Loop ─────────────────────────────────────────────────────
     let animId = 0;
@@ -180,18 +340,24 @@ export default function HolographicBrain({
 
       const ptr = pointerRef.current;
       if (!ptr.hovering) {
-        ptr.targetRy += 0.0065;
+        ptr.targetRy += 0.005;
       }
 
-      brainGroup.rotation.x += (ptr.targetRx - brainGroup.rotation.x) * 0.07;
-      brainGroup.rotation.y += (ptr.targetRy - brainGroup.rotation.y) * 0.07;
+      brainGroup.rotation.x += (ptr.targetRx - brainGroup.rotation.x) * 0.06;
+      brainGroup.rotation.y += (ptr.targetRy - brainGroup.rotation.y) * 0.06;
 
-      lineMat.opacity = 0.28 + 0.18 * Math.sin(time * 2.4);
-      particleMat.size = 0.039 + 0.006 * Math.sin(time * 3.0);
+      // Counter-rotating gyroscope telemetry rings
+      arcRing1.rotation.z += 0.0065;
+      arcRing2.rotation.z -= 0.0052;
+      arcRing3.rotation.z += 0.0038;
+      tickRing1.rotation.z -= 0.0025;
+      tickRing2.rotation.z += 0.0032;
+      dashOrbit1.rotation.z += 0.0045;
+      dashOrbit2.rotation.z -= 0.0035;
 
-      ring1.rotation.z += 0.007;
-      ring2.rotation.y -= 0.005;
-      ring3.rotation.x += 0.004;
+      // Subtle holographic synaptic pulse
+      lineMat.opacity = (isDark ? 0.32 : 0.24) + 0.16 * Math.sin(time * 2.2);
+      particleMat.size = (isDark ? 0.042 : 0.044) + 0.005 * Math.sin(time * 2.8);
 
       renderer.render(scene, camera);
     };
@@ -200,49 +366,19 @@ export default function HolographicBrain({
 
     return () => {
       cancelAnimationFrame(animId);
-      particleGeom.dispose();
-      particleMat.dispose();
-      lineGeom.dispose();
-      lineMat.dispose();
-      ringGroup.children.forEach((c) => {
-        const m = c as THREE.Mesh;
-        m.geometry.dispose();
-        (m.material as THREE.Material).dispose();
-      });
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerleave", onPointerLeave);
+      disposables.forEach((d) => d.dispose());
       renderer.dispose();
     };
-  }, [size]);
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const nx = (e.clientX - rect.left) / rect.width - 0.5;
-    const ny = (e.clientY - rect.top) / rect.height - 0.5;
-    pointerRef.current.hovering = true;
-    pointerRef.current.targetRy = nx * Math.PI * 1.4;
-    pointerRef.current.targetRx = ny * Math.PI * 0.9;
-  };
-
-  const handlePointerLeave = () => {
-    pointerRef.current.hovering = false;
-  };
+  }, [isDark]);
 
   return (
     <div
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
-      style={{ width: size, height: size }}
-      className={`relative rounded-full flex items-center justify-center cursor-grab active:cursor-grabbing select-none transition-all duration-300 ${
-        isDark
-          ? "bg-[#050814]/95 border border-cyan-400/30 shadow-[0_0_60px_rgba(34,211,238,0.22),0_0_30px_rgba(245,158,11,0.18)]"
-          : "bg-[#070b18]/95 border-2 border-cyan-400/45 shadow-[0_18px_50px_rgba(6,182,212,0.28),0_0_0_6px_rgba(255,255,255,0.65)]"
-      } ${className}`}
-      title="Interactive 3D Holographic Neural Core (move cursor or touch to rotate)"
-    >
-      <div
-        ref={containerRef}
-        style={{ width: size, height: size }}
-        className="rounded-full overflow-hidden pointer-events-none"
-      />
-    </div>
+      ref={containerRef}
+      className={`fixed inset-0 w-screen h-screen pointer-events-none z-0 overflow-hidden ${className}`}
+      aria-hidden="true"
+    />
   );
 }
