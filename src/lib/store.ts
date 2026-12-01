@@ -78,8 +78,8 @@ export const useAppStore = create<AppState>((set) => ({
   deviceId: "",
   setDeviceId: (id) => set({ deviceId: id }),
 
-  // Theme & Ambience
-  themeMode: "dark",
+  // Theme & Ambience (strictly defaults to Light Mode)
+  themeMode: "light",
   setThemeMode: (mode) => {
     if (typeof window !== "undefined") {
       localStorage.setItem("sovereign_theme_mode", mode);

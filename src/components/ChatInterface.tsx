@@ -27,7 +27,10 @@ import {
   Star,
   Zap,
   Download,
+  Sun,
+  Moon,
 } from "lucide-react";
+import HolographicBrain from "@/components/HolographicBrain";
 import type { BusinessLead } from "@/app/api/leads/route";
 import type { AutoAgentStep } from "@/app/api/chat/route";
 import ReactMarkdown from "react-markdown";
@@ -141,6 +144,7 @@ export default function ChatInterface() {
     isLoading,
     setIsLoading,
     themeMode,
+    toggleTheme,
     currentConversation,
     setCurrentConversation,
     clearMessages,
@@ -909,11 +913,10 @@ Include:
         className="hidden"
       />
 
-      {/* ─── Chat Header: Clear History + KB toggle ─────────────────────── */}
-      {(userEmail || kbDocs.length > 0) && (
-        <div className={`flex items-center justify-between gap-2 px-1 py-1.5 mb-1 ${isDark ? "border-b border-purple-500/15" : "border-b border-rose-100"}`}>
-          <div className="flex items-center gap-2">
-            {/* Knowledge Base button */}
+      {/* ─── Chat Header: Clear History + KB toggle + Theme Toggle ─────── */}
+      <div className={`flex items-center justify-between gap-2 px-1 py-1.5 mb-1 ${isDark ? "border-b border-purple-500/15" : "border-b border-rose-100"}`}>
+        <div className="flex items-center gap-2">
+          {(userEmail || kbDocs.length > 0) && (
             <button
               type="button"
               onClick={() => setKbOpen((v) => !v)}
@@ -935,7 +938,36 @@ Include:
                 </span>
               )}
             </button>
-          </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {/* Sleek Light / Dark Mode Toggle */}
+          <button
+            type="button"
+            onClick={() => {
+              playButtonPop();
+              toggleTheme();
+            }}
+            className={`flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border transition-all cursor-pointer ${
+              isDark
+                ? "bg-white/5 hover:bg-white/10 border-amber-500/30 text-amber-300"
+                : "bg-white/80 hover:bg-slate-50 border-slate-200 text-slate-700 shadow-xs"
+            }`}
+            title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          >
+            {isDark ? (
+              <>
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+                <span>Light</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-3.5 h-3.5 text-blue-600" />
+                <span>Dark</span>
+              </>
+            )}
+          </button>
 
           {/* Clear History */}
           {userEmail && messages.length > 0 && (
@@ -954,7 +986,7 @@ Include:
             </button>
           )}
         </div>
-      )}
+      </div>
 
       {/* ─── Knowledge Base Drawer ─────────────────────────────────────── */}
       {kbOpen && (
@@ -1044,16 +1076,8 @@ Include:
       {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto space-y-4 px-2 py-4">
         {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center animate-fade-in py-12">
-            <div
-              className={`w-14 h-14 rounded-2xl flex items-center justify-center font-black text-white text-2xl mb-4 shadow-xl ${
-                isDark
-                  ? "bg-gradient-to-tr from-purple-600 via-fuchsia-600 to-purple-700 shadow-purple-600/35 border-t border-purple-300/30"
-                  : "bg-gradient-to-tr from-rose-600 via-rose-500 to-pink-600 shadow-rose-600/35 border-t border-rose-300/40"
-              }`}
-            >
-              ⚡
-            </div>
+          <div className="h-full flex flex-col items-center justify-center text-center animate-fade-in py-8">
+            <HolographicBrain size={156} className="mb-4" />
 
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2">
               Hello! I&apos;m Sovereign AI, created by Sohib.
