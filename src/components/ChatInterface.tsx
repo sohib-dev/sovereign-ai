@@ -208,26 +208,6 @@ export default function ChatInterface() {
     }
   }, [currentConversation, storeMessages]);
 
-  // ─── Load persistent chat history from Supabase on sign-in ───────────────
-  useEffect(() => {
-    if (!userEmail || historyLoaded) return;
-    setHistoryLoaded(true);
-    fetch("/api/chat/history")
-      .then((r) => r.json())
-      .then((data: { messages?: Array<{ id: string; role: string; content: string; created_at: string }> }) => {
-        if (!Array.isArray(data.messages) || data.messages.length === 0) return;
-        const hydrated: Message[] = data.messages.map((m) => ({
-          id: m.id,
-          role: m.role as "user" | "assistant",
-          content: m.content,
-          timestamp: new Date(m.created_at),
-        }));
-        // Only set if we have no current messages (don't overwrite active session)
-        setMessages((prev) => (prev.length === 0 ? hydrated : prev));
-      })
-      .catch(() => {});
-  }, [userEmail, historyLoaded]);
-
   // ─── Load knowledge docs when KB drawer opens ─────────────────────────────
   useEffect(() => {
     if (!kbOpen || !userEmail) return;
