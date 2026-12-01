@@ -42,19 +42,56 @@ export default function HolographicBrain({
     container.appendChild(renderer.domElement);
 
     const rootGroup = new THREE.Group();
-    // Slight upward offset so the 3D brain sits gracefully behind/above the center CTA
     rootGroup.position.y = width < 640 ? 0.35 : 0.25;
     scene.add(rootGroup);
 
     const brainGroup = new THREE.Group();
     rootGroup.add(brainGroup);
 
-    // Theme-adaptive palette & blending
     const blending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
-    const primaryHex = isDark ? "#f59e0b" : "#e11d48"; // Golden-Amber vs Sharp Rose
-    const secondaryHex = isDark ? "#22d3ee" : "#fb7185"; // Neon-Cyan vs Luminous Rose
-    const tertiaryHex = isDark ? "#fbbf24" : "#9f1239"; // Warm Amber vs Deep Crimson
+    const primaryHex = isDark ? "#f59e0b" : "#e11d48";
+    const secondaryHex = isDark ? "#22d3ee" : "#fb7185";
+    const tertiaryHex = isDark ? "#fbbf24" : "#be123c";
     const wireHex = isDark ? "#22d3ee" : "#9f1239";
+
+    const primaryColor = new THREE.Color(primaryHex);
+    const secondaryColor = new THREE.Color(secondaryHex);
+    const tertiaryColor = new THREE.Color(tertiaryHex);
+
+    const disposables: Array<{ dispose: () => void }> = [];
+
+    // ─── 0. Sculpted Translucent 3D Brain Cortex Mesh (Left/Right Hemispheres) ─
+    const cortexGroup = new THREE.Group();
+    brainGroup.add(cortexGroup);
+
+    const hemisphereGeo = new THREE.SphereGeometry(0.88, 32, 32);
+    // Deform into organic hemisphere lobes
+    const posAttr = hemisphereGeo.attributes.position;
+    const v3 = new THREE.Vector3();
+    for (let i = 0; i < posAttr.count; i++) {
+      v3.fromBufferAttribute(posAttr, i);
+      v3.y *= 0.82;
+      v3.z *= 1.28;
+      if (v3.z > 0) v3.x *= (1 - 0.14 * (v3.z / 1.2));
+      posAttr.setXYZ(i, v3.x, v3.y, v3.z);
+    }
+    hemisphereGeo.computeVertexNormals();
+
+    const cortexMat = new THREE.MeshBasicMaterial({
+      color: isDark ? 0x22d3ee : 0xe11d48,
+      wireframe: true,
+      transparent: true,
+      opacity: isDark ? 0.12 : 0.09,
+      blending,
+    });
+    disposables.push(hemisphereGeo, cortexMat);
+
+    [-1, 1].forEach((side) => {
+      const hemi = new THREE.Mesh(hemisphereGeo, cortexMat);
+      hemi.position.set(side * 0.38, 0.12, 0);
+      hemi.scale.set(0.95, 0.98, 1.02);
+      cortexGroup.add(hemi);
+    });
 
     const primaryColor = new THREE.Color(primaryHex);
     const secondaryColor = new THREE.Color(secondaryHex);
@@ -248,6 +285,65 @@ export default function HolographicBrain({
     });
     brainGroup.add(new THREE.LineSegments(lineGeom, lineMat));
     disposables.push(lineGeom, lineMat);
+
+    // ─── 2b. Animated Electrical Light Pulses along Neural Fibers ────────────
+    const pulseCount = 18;
+    const pulseGeo = new THREE.SphereGeometry(0.045, 12, 12);
+    const pulseMat = new THREE.MeshBasicMaterial({
+      color: isDark ? 0xffffff : 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+    });
+    disposables.push(pulseGeo, pulseMat);
+
+    const pulseParticles: Array<{ mesh: THREE.Mesh; path: THREE.Vector3[]; progress: number; speed: number }> = [];
+    if (hubPoints.length > 6) {
+      for (let p = 0; p < pulseCount; p++) {
+        const startHub = hubPoints[Math.floor(Math.random() * hubPoints.length)];
+        const endHub = hubPoints[Math.floor(Math.random() * hubPoints.length)];
+        if (startHub.distanceTo(endHub) > 0.1 && startHub.distanceTo(endHub) < 0.8) {
+          const mesh = new THREE.Mesh(pulseGeo, pulseMat.clone());
+          brainGroup.add(mesh);
+          disposables.push(mesh.material as THREE.Material);
+          pulseParticles.push({
+            mesh,
+            path: [startHub, endHub],
+            progress: Math.random(),
+            speed: 0.8 + Math.random() * 1.4,
+          });
+        }
+      }
+    }
+
+    // ─── 2c. 3D Floating Ambient Bokeh Dust Particles & Radar Grid ──────────
+    const dustCount = 200;
+    const dustPos = new Float32Array(dustCount * 3);
+    for (let d = 0; d < dustCount; d++) {
+      dustPos[d * 3] = (Math.random() - 0.5) * 8.0;
+      dustPos[d * 3 + 1] = (Math.random() - 0.5) * 8.0;
+      dustPos[d * 3 + 2] = (Math.random() - 0.5) * 6.0;
+    }
+    const dustGeom = new THREE.BufferGeometry();
+    dustGeom.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
+    const dustMat = new THREE.PointsMaterial({
+      size: 0.035,
+      color: isDark ? 0x22d3ee : 0xfb7185,
+      transparent: true,
+      opacity: isDark ? 0.6 : 0.5,
+      blending,
+    });
+    const dustField = new THREE.Points(dustGeom, dustMat);
+    rootGroup.add(dustField);
+    disposables.push(dustGeom, dustMat);
+
+    // Holographic Perspective Radar Grid below brain
+    const gridHelper = new THREE.GridHelper(6, 16, isDark ? 0x22d3ee : 0xe11d48, isDark ? 0x1e293b : 0xfbcfe8);
+    gridHelper.position.y = -1.6;
+    gridHelper.material.transparent = true;
+    gridHelper.material.opacity = isDark ? 0.35 : 0.28;
+    rootGroup.add(gridHelper);
+    disposables.push(gridHelper.geometry, gridHelper.material as THREE.Material);
 
     // ─── 3. Dense Sci-Fi Holographic Telemetry Rings (J.A.R.V.I.S. / Ultron) ──
     const hudGroup = new THREE.Group();
@@ -445,6 +541,21 @@ export default function HolographicBrain({
       // Subtle holographic synaptic pulse
       lineMat.opacity = (isDark ? 0.32 : 0.24) + 0.16 * Math.sin(time * 2.2);
       particleMat.size = (isDark ? 0.042 : 0.044) + 0.005 * Math.sin(time * 2.8);
+
+      // Animate electrical light pulses along fibers
+      pulseParticles.forEach((item) => {
+        item.progress += item.speed * 0.016;
+        if (item.progress > 1) item.progress = 0;
+        const currentPos = new THREE.Vector3().lerpVectors(
+          item.path[0],
+          item.path[1],
+          item.progress
+        );
+        item.mesh.position.copy(currentPos);
+      });
+
+      // Drift ambient dust particles
+      dustField.rotation.y = time * 0.05;
 
       renderer.render(scene, camera);
     };
