@@ -29,7 +29,12 @@ import {
   Download,
   Sun,
   Moon,
+  MessageSquare,
+  Layers,
+  Settings,
+  ArrowRight,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import HolographicBrain from "@/components/HolographicBrain";
 import type { BusinessLead } from "@/app/api/leads/route";
 import type { AutoAgentStep } from "@/app/api/chat/route";
@@ -152,8 +157,10 @@ export default function ChatInterface() {
   } = useAppStore();
 
   const { data: session } = useSession();
+  const router = useRouter();
   const userEmail = session?.user?.email ?? null;
 
+  const [welcomeStep, setWelcomeStep] = useState<1 | 2>(1);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<"general" | "coder" | "websiteBuilder">("general");
@@ -1076,37 +1083,146 @@ Include:
       {/* Messages Feed */}
       <div className="flex-1 overflow-y-auto space-y-4 px-2 py-4">
         {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center animate-fade-in py-8">
-            <HolographicBrain size={156} className="mb-4" />
+          welcomeStep === 1 ? (
+            /* ─── STEP 1: 3D Holographic Welcome Screen ──────────────────────── */
+            <div className="h-full flex flex-col items-center justify-center text-center animate-fade-in py-8 px-4">
+              <HolographicBrain size={188} className="mb-6 scale-95 sm:scale-100" />
 
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2">
-              Hello! I&apos;m Sovereign AI, created by Sohib.
-            </h1>
-            <p
-              className={`text-sm font-semibold mb-1.5 ${
-                isDark ? "text-purple-300" : "text-rose-600"
-              }`}
-            >
-              How can I help you today?
-            </p>
-            <p className={`text-xs max-w-sm mb-6 ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
-              Upload screenshots, speak directly via mic, or trigger autonomous workflows below.
-            </p>
+              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight mb-2">
+                Welcome to Sovereign AI
+              </h1>
+              <p
+                className={`text-xs sm:text-sm font-semibold mb-6 ${
+                  isDark ? "text-amber-300" : "text-blue-600"
+                }`}
+              >
+                Created by Sohib • Autonomous Cognitive Execution Engine
+              </p>
 
-            <div className="flex flex-wrap items-center justify-center gap-2 max-w-lg">
-              {quickPills.map((pill) => (
-                <Interactive3DButton
-                  key={pill.label}
-                  variant="secondary"
-                  glowColor={isDark ? "purple" : "rose"}
-                  className="!px-3.5 !py-2 !text-xs !rounded-full"
-                  onClick={() => handleSend(pill.prompt)}
-                >
-                  {pill.label}
-                </Interactive3DButton>
-              ))}
+              <Interactive3DButton
+                variant="primary"
+                glowColor={isDark ? "purple" : "rose"}
+                onClick={() => setWelcomeStep(2)}
+                className="!px-7 !py-3 !text-sm !rounded-full shadow-lg"
+              >
+                <span>Continue</span>
+                <ArrowRight className="w-4 h-4" />
+              </Interactive3DButton>
             </div>
-          </div>
+          ) : (
+            /* ─── STEP 2: 3D Feature Cards Hub ───────────────────────────────── */
+            <div className="h-full flex flex-col items-center justify-center text-center animate-fade-in-up py-6 px-2">
+              <div className="mb-5">
+                <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight">
+                  Sovereign AI Workspace
+                </h2>
+                <p
+                  className={`text-xs mt-1 ${
+                    isDark ? "text-zinc-400" : "text-slate-500"
+                  }`}
+                >
+                  Select a module below or type any prompt in the chat bar to begin.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 w-full max-w-2xl mb-5">
+                {[
+                  {
+                    title: "AI Chat",
+                    desc: "Multi-step reasoning, live search & memory",
+                    icon: MessageSquare,
+                    accent: isDark ? "text-amber-400" : "text-blue-600",
+                    action: () => textareaRef.current?.focus(),
+                  },
+                  {
+                    title: "WhatsApp Bot",
+                    desc: "Local client finder & 1-click WhatsApp pitch",
+                    icon: MessageCircle,
+                    accent: "text-emerald-600",
+                    action: () => router.push("/whatsapp"),
+                  },
+                  {
+                    title: "Image Studio",
+                    desc: "Generate high-res AI visuals & brand assets",
+                    icon: Sparkles,
+                    accent: isDark ? "text-purple-400" : "text-rose-600",
+                    action: () => router.push("/images"),
+                  },
+                  {
+                    title: "Web Builder",
+                    desc: "Quick Demo & 3D Pro Studio live websites",
+                    icon: Globe,
+                    accent: isDark ? "text-cyan-400" : "text-indigo-600",
+                    action: () => router.push("/websites"),
+                  },
+                  {
+                    title: "Integrations",
+                    desc: "Connect Gmail, Calendar & external tools",
+                    icon: Layers,
+                    accent: isDark ? "text-fuchsia-400" : "text-amber-600",
+                    action: () => router.push("/integrations"),
+                  },
+                  {
+                    title: "Config & Settings",
+                    desc: "API keys, voice preferences & founder mode",
+                    icon: Settings,
+                    accent: isDark ? "text-zinc-300" : "text-slate-600",
+                    action: () => router.push("/settings"),
+                  },
+                ].map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.title}
+                      type="button"
+                      onClick={() => {
+                        playButtonPop();
+                        card.action();
+                      }}
+                      className={`group text-left p-4 rounded-2xl border backdrop-blur-md transition-all duration-200 hover:-translate-y-1 hover:shadow-lg active:scale-[0.98] cursor-pointer ${
+                        isDark
+                          ? "bg-[#12121b]/85 border-purple-500/25 hover:border-amber-400/50 shadow-[0_6px_20px_rgba(0,0,0,0.45)]"
+                          : "bg-white/85 border-slate-200/90 hover:border-rose-300 shadow-sm"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-2">
+                        <div
+                          className={`p-2 rounded-xl border ${
+                            isDark
+                              ? "bg-white/5 border-purple-500/20"
+                              : "bg-slate-50 border-slate-200/80"
+                          }`}
+                        >
+                          <Icon className={`w-4 h-4 ${card.accent}`} />
+                        </div>
+                        <ArrowRight className="w-3.5 h-3.5 text-zinc-400 opacity-0 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                      </div>
+                      <h3 className="text-xs font-extrabold tracking-tight mb-0.5">
+                        {card.title}
+                      </h3>
+                      <p className="text-[11px] text-zinc-500 leading-snug">
+                        {card.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 max-w-lg">
+                {quickPills.map((pill) => (
+                  <Interactive3DButton
+                    key={pill.label}
+                    variant="secondary"
+                    glowColor={isDark ? "purple" : "rose"}
+                    className="!px-3.5 !py-2 !text-xs !rounded-full"
+                    onClick={() => handleSend(pill.prompt)}
+                  >
+                    {pill.label}
+                  </Interactive3DButton>
+                ))}
+              </div>
+            </div>
+          )
         ) : (
           messages.map((msg) => {
             const siteMatch = msg.content.match(/\/sites\/([a-zA-Z0-9_-]+)/);
