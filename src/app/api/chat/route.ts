@@ -1,0 +1,787 @@
+// ============================================
+// Chat API Route — POST /api/chat
+// Supports multimodal Vision (base64 image uploads), conversational AI,
+// and automatic website builder detection & instant live URL generation!
+// ============================================
+
+import { NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
+import {
+  chatWithGemini,
+  streamChatWithGemini,
+  type ChatInputMessage,
+} from "@/lib/ai/gemini";
+import { SOVEREIGN_IDENTITY_INSTRUCTION, SYSTEM_PROMPTS } from "@/lib/ai/prompts";
+import {
+  appendMessageToConversation,
+  getAllConversations,
+} from "@/lib/historyStore";
+import { syncConversationToSupabase } from "@/lib/supabaseConversations";
+import { generateSmartWebsite } from "@/lib/ai/smart-generator";
+import { savePublishedSite } from "@/lib/siteStore";
+import { saveChatMessage } from "@/lib/supabaseChatMemory";
+import { listKnowledgeDocs, extractRelevantSnippets } from "@/lib/supabaseKnowledge";
+import { buildCalendarLink, buildGmailLink } from "@/lib/intentRouter";
+import type { ApiResponse } from "@/types";
+
+export interface AutoAgentStep {
+  id: number;
+  title: string;
+  tool: "web_search" | "generate_website" | "generate_image" | "gmail" | "calendar" | "reason";
+  instruction: string;
+  status: "pending" | "running" | "done" | "error";
+  summary?: string;
+}
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+async function persistChatTurn(
+  deviceId: string | undefined,
+  conversationId: string,
+  userContent: string,
+  assistantContent: string
+) {
+  if (!deviceId) return;
+  try {
+    appendMessageToConversation(
+      conversationId,
+      {
+        id: "msg-" + Date.now(),
+        role: "user",
+        content: userContent,
+        timestamp: new Date(),
+      },
+      deviceId
+    );
+    const updated = appendMessageToConversation(
+      conversationId,
+      {
+        id: "msg-" + (Date.now() + 1),
+        role: "assistant",
+        content: assistantContent,
+        timestamp: new Date(),
+      },
+      deviceId
+    );
+    const convToSync =
+      updated || getAllConversations(deviceId).find((c) => c.id === conversationId);
+    if (convToSync) {
+      await syncConversationToSupabase(deviceId, convToSync);
+    }
+  } catch (saveErr) {
+    console.warn("Could not auto-persist device history:", saveErr);
+  }
+}
+
+function isWebsiteRequest(text: string, modelHint?: string): boolean {
+  if (modelHint === "websiteBuilder") return true;
+  const t = text.toLowerCase();
+  const keywords = [
+    "website bana",
+    "webside bana",
+    "site bana",
+    "make a website",
+    "build a website",
+    "create a website",
+    "landing page",
+    "portfolio website",
+    "build me a site",
+    "create a landing page",
+    "generate a website",
+    "web page bana",
+  ];
+  return keywords.some((k) => t.includes(k));
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const { messages, model, conversationId, userDeviceId, image, stream, autoAgentMode } = body as {
+      messages: ChatInputMessage[];
+      model?: string;
+      conversationId?: string;
+      userDeviceId?: string;
+      image?: { data: string; mimeType?: string; name?: string };
+      stream?: boolean;
+      autoAgentMode?: boolean;
+    };
+    const wantsStream =
+      Boolean(stream) ||
+      (request.headers.get("accept") || "").includes("text/event-stream");
+
+    const byokKey = request.headers.get("x-gemini-api-key") || undefined;
+    let deviceId = request.headers.get("x-user-device-id") || userDeviceId || undefined;
+    let userEmail: string | null = null;
+    try {
+      const session = await getServerSession(authOptions);
+      if (session?.user?.email) {
+        userEmail = session.user.email;
+        deviceId = `user_${session.user.email.toLowerCase().replace(/[^a-z0-9_-]/g, "_")}`;
+      }
+    } catch {
+      // fallback to deviceId
+    }
+
+    if (!messages || !Array.isArray(messages) || messages.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Messages array is required and must not be empty.",
+        } satisfies ApiResponse,
+        { status: 400 }
+      );
+    }
+
+    // Merge top-level image payload onto the latest user message if provided
+    const normalizedMessages: ChatInputMessage[] = messages.map((m, idx) => {
+      if (idx === messages.length - 1 && image?.data && !m.imageData) {
+        return {
+          ...m,
+          imageData: image.data,
+          imageMimeType: image.mimeType || "image/jpeg",
+        };
+      }
+      return m;
+    });
+
+    const lastUserMsg = normalizedMessages[normalizedMessages.length - 1];
+    const hasAttachedImage = Boolean(lastUserMsg?.imageData);
+    const userPrompt =
+      (lastUserMsg?.content || "").trim() ||
+      (hasAttachedImage ? "Analyze this image and answer any questions." : "");
+    const targetConvId = conversationId || "default-session";
+
+    // 🤖 Auto-Agent Mode (Multi-Step Autonomous Execution Loop, max 4 steps)
+    if (autoAgentMode && !hasAttachedImage && userPrompt) {
+      const runAutoAgent = async (
+        onStepsUpdate?: (steps: AutoAgentStep[]) => void
+      ): Promise<{ finalMessage: string; steps: AutoAgentStep[]; images: string[] }> => {
+        // Step 1: Task Planner
+        let plannedSteps: AutoAgentStep[] = [
+          {
+            id: 1,
+            title: "Analyze goal & research context",
+            tool: "web_search",
+            instruction: userPrompt,
+            status: "pending",
+          },
+          {
+            id: 2,
+            title: "Synthesize structured action plan",
+            tool: "reason",
+            instruction: `Synthesize final answer for: ${userPrompt}`,
+            status: "pending",
+          },
+        ];
+
+        try {
+          const planPrompt = `You are Sovereign AI's Autonomous Task Planner (created by Sohib).
+Break the user's goal into 2 to 4 sequential steps (MAXIMUM 4 steps) using ONLY these tools:
+- "web_search": search live web / facts / prices / local info
+- "generate_website": build and publish a live single-file HTML website
+- "generate_image": generate an image/logo/banner
+- "gmail": draft a ready-to-send email (for user confirmation)
+- "calendar": prepare a Google Calendar event (for user confirmation)
+- "reason": analyze, summarize, or synthesize previous step results
+
+Return ONLY raw JSON (no markdown):
+{
+  "steps": [
+    { "id": 1, "title": "Short step title", "tool": "web_search", "instruction": "Exact instruction for this step" }
+  ]
+}
+
+User Goal: ${userPrompt}`;
+
+          const planRaw = await chatWithGemini(
+            [{ role: "user", content: planPrompt }],
+            undefined,
+            byokKey,
+            false
+          );
+          const jsonMatch = planRaw.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]) as {
+              steps?: Array<{ id?: number; title?: string; tool?: string; instruction?: string }>;
+            };
+            const allowedTools = new Set([
+              "web_search",
+              "generate_website",
+              "generate_image",
+              "gmail",
+              "calendar",
+              "reason",
+            ]);
+            if (Array.isArray(parsed.steps) && parsed.steps.length > 0) {
+              plannedSteps = parsed.steps.slice(0, 4).map((s, idx) => ({
+                id: idx + 1,
+                title: (s.title || `Step ${idx + 1}`).slice(0, 70),
+                tool: (allowedTools.has(s.tool || "") ? s.tool : "reason") as AutoAgentStep["tool"],
+                instruction: s.instruction || userPrompt,
+                status: "pending" as const,
+              }));
+            }
+          }
+        } catch (planErr) {
+          console.warn("[Auto-Agent] Planner fallback:", planErr);
+        }
+
+        onStepsUpdate?.(plannedSteps.map((s) => ({ ...s })));
+
+        // Step 2: Sequential Executor (3.5s spacing + 429 retry + separate images array)
+        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+        const is429OrFallback = (errOrText: unknown) => {
+          const s =
+            errOrText instanceof Error
+              ? errOrText.message
+              : typeof errOrText === "string"
+              ? errOrText
+              : "";
+          return (
+            s.includes("429") ||
+            s.includes("RESOURCE_EXHAUSTED") ||
+            s.includes("quota") ||
+            s.includes("Task Processed Successfully")
+          );
+        };
+
+        const runWith429Retry = async <T,>(fn: () => Promise<T>): Promise<T> => {
+          try {
+            const res = await fn();
+            if (typeof res === "string" && is429OrFallback(res)) {
+              await sleep(5000);
+              return await fn();
+            }
+            return res;
+          } catch (err) {
+            if (is429OrFallback(err)) {
+              await sleep(5000);
+              return await fn();
+            }
+            throw err;
+          }
+        };
+
+        const stepOutputs: string[] = [];
+        const images: string[] = [];
+
+        for (let i = 0; i < plannedSteps.length; i++) {
+          if (i > 0) {
+            await sleep(3500); // 3.5s delay between consecutive steps for free Gemini RPM
+          }
+
+          plannedSteps[i].status = "running";
+          onStepsUpdate?.(plannedSteps.map((s) => ({ ...s })));
+
+          const priorContext =
+            stepOutputs.length > 0
+              ? `\n\nContext from previous steps:\n${stepOutputs.join("\n---\n")}`
+              : "";
+
+          try {
+            const step = plannedSteps[i];
+            if (step.tool === "web_search") {
+              const resText = await runWith429Retry(() =>
+                chatWithGemini(
+                  [{ role: "user", content: `${step.instruction}${priorContext}` }],
+                  `${SOVEREIGN_IDENTITY_INSTRUCTION}\nProvide concise, factual, up-to-date search findings.`,
+                  byokKey,
+                  true
+                )
+              );
+              const cleanRes = resText.replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, "[image]");
+              step.summary = cleanRes.slice(0, 140) + (cleanRes.length > 140 ? "..." : "");
+              stepOutputs.push(`[Step ${step.id} - web_search]:\n${cleanRes}`);
+            } else if (step.tool === "generate_website") {
+              const generated = await runWith429Retry(() =>
+                generateSmartWebsite(`${step.instruction}${priorContext}`, undefined, byokKey)
+              );
+              savePublishedSite({
+                slug: generated.slug,
+                title: generated.title,
+                html: generated.html,
+                css: generated.css,
+                js: generated.js,
+                createdAt: new Date().toISOString(),
+              });
+              const { getSupabaseConfig, saveGeneratedWebsiteToSupabase } = await import(
+                "@/lib/supabaseWebsites"
+              );
+              if (getSupabaseConfig()) {
+                await saveGeneratedWebsiteToSupabase({
+                  slug: generated.slug,
+                  title: generated.title,
+                  prompt: step.instruction,
+                  category: "auto-agent",
+                  html_content: generated.html,
+                  user_email: userEmail,
+                });
+              }
+              const liveUrl = `/sites/${generated.slug}`;
+              step.summary = `Built live site: ${liveUrl}`;
+              stepOutputs.push(
+                `[Step ${step.id} - generate_website]: Built "${generated.title}" live at ${liveUrl}`
+              );
+            } else if (step.tool === "generate_image") {
+              const imgRes = await runWith429Retry(() =>
+                fetch(new URL("/api/images/generate", request.url), {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ prompt: step.instruction }),
+                })
+              );
+              const imgData = (await imgRes.json().catch(() => ({}))) as {
+                success?: boolean;
+                data?: { imageUrl?: string };
+              };
+              const imgUrl = imgData?.data?.imageUrl || "";
+              if (imgUrl) {
+                images.push(imgUrl);
+              }
+              step.summary = imgUrl ? "Generated image preview" : "Image request processed";
+              stepOutputs.push(
+                `[Step ${step.id} - generate_image]: ${
+                  imgUrl
+                    ? imgUrl.startsWith("data:")
+                      ? `Generated Image #${images.length} (attached in preview)`
+                      : `Generated Image #${images.length}: ${imgUrl}`
+                    : "Image generation attempted."
+                }`
+              );
+            } else if (step.tool === "gmail") {
+              const emailJsonRaw = await runWith429Retry(() =>
+                chatWithGemini(
+                  [
+                    {
+                      role: "user",
+                      content: `Draft an email for: ${step.instruction}${priorContext}\nReturn ONLY raw JSON: {"to":"","subject":"","body":""}`,
+                    },
+                  ],
+                  undefined,
+                  byokKey,
+                  false
+                )
+              );
+              const m = emailJsonRaw.match(/\{[\s\S]*\}/);
+              let emailLink = "";
+              let preview = emailJsonRaw;
+              if (m) {
+                const parsed = JSON.parse(m[0]) as { to?: string; subject?: string; body?: string };
+                emailLink = buildGmailLink({
+                  to: parsed.to || "",
+                  subject: parsed.subject || "Follow-up",
+                  body: parsed.body || "",
+                });
+                preview = `Subject: ${parsed.subject || "Follow-up"}\n${parsed.body || ""}`;
+              }
+              step.summary = "Email draft ready for confirmation";
+              stepOutputs.push(
+                `[Step ${step.id} - gmail (Requires User Confirmation)]:\n${preview}${
+                  emailLink ? `\n[Open Gmail Draft to Confirm & Send](${emailLink})` : ""
+                }`
+              );
+            } else if (step.tool === "calendar") {
+              const calRaw = await runWith429Retry(() =>
+                chatWithGemini(
+                  [
+                    {
+                      role: "user",
+                      content: `Extract calendar event for: ${step.instruction}${priorContext}\nReturn ONLY raw JSON: {"title":"","date":"tomorrow","startTime":"3 PM","endTime":"4 PM","description":""}`,
+                    },
+                  ],
+                  undefined,
+                  byokKey,
+                  false
+                )
+              );
+              const m = calRaw.match(/\{[\s\S]*\}/);
+              let calLink = "";
+              let title = "Scheduled Event";
+              if (m) {
+                const parsed = JSON.parse(m[0]) as {
+                  title?: string;
+                  date?: string;
+                  startTime?: string;
+                  endTime?: string;
+                  description?: string;
+                };
+                title = parsed.title || title;
+                calLink = buildCalendarLink({
+                  title,
+                  date: parsed.date || "tomorrow",
+                  startTime: parsed.startTime || "3 PM",
+                  endTime: parsed.endTime || "4 PM",
+                  description: parsed.description || "",
+                });
+              }
+              step.summary = `Calendar event ready: ${title}`;
+              stepOutputs.push(
+                `[Step ${step.id} - calendar (Requires User Confirmation)]:\nEvent: ${title}${
+                  calLink ? `\n[Add to Google Calendar](${calLink})` : ""
+                }`
+              );
+            } else {
+              const reasonText = await runWith429Retry(() =>
+                chatWithGemini(
+                  [{ role: "user", content: `${step.instruction}${priorContext}` }],
+                  `${SOVEREIGN_IDENTITY_INSTRUCTION}\nAnalyze and synthesize concisely.`,
+                  byokKey,
+                  false
+                )
+              );
+              const cleanReason = reasonText.replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, "[image]");
+              step.summary = cleanReason.slice(0, 140) + (cleanReason.length > 140 ? "..." : "");
+              stepOutputs.push(`[Step ${step.id} - reason]:\n${cleanReason}`);
+            }
+
+            plannedSteps[i].status = "done";
+          } catch (stepErr) {
+            plannedSteps[i].status = "error";
+            plannedSteps[i].summary =
+              stepErr instanceof Error ? stepErr.message : "Step failed";
+            stepOutputs.push(`[Step ${plannedSteps[i].id} error]: ${plannedSteps[i].summary}`);
+          }
+
+          onStepsUpdate?.(plannedSteps.map((s) => ({ ...s })));
+        }
+
+        // Step 3: Final Synthesis (with 3.5s cooldown + 429 retry + clean fallback)
+        await sleep(3500);
+        let finalMessage = "";
+        try {
+          const synthRaw = await runWith429Retry(() =>
+            chatWithGemini(
+              [
+                {
+                  role: "user",
+                  content: `User Goal: ${userPrompt}\n\nCompleted Step Outputs:\n${stepOutputs.join(
+                    "\n\n"
+                  )}\n\nSynthesize one crisp, well-structured Markdown final response that directly answers the user's goal, preserves any live /sites/... URLs or Gmail/Calendar confirmation links, and clearly summarizes what was accomplished. Never output raw base64 strings.`,
+                },
+              ],
+              `${SOVEREIGN_IDENTITY_INSTRUCTION}\nYou are Sovereign AI, created by Sohib.`,
+              byokKey,
+              false
+            )
+          );
+
+          if (synthRaw && !synthRaw.includes("Task Processed Successfully") && !synthRaw.includes("Completed Step Outputs:")) {
+            finalMessage = synthRaw.replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, "").trim();
+          }
+        } catch {
+          // fall through to clean fallback summary
+        }
+
+        if (!finalMessage) {
+          const bullets = plannedSteps
+            .map((s) => `- **${s.title}** (${s.status === "done" ? "✅ Done" : "⚠️ Partial"}): ${s.summary || ""}`)
+            .join("\n");
+          finalMessage = `### 🤖 Auto-Agent Summary\n\nHere is what I completed for **"${userPrompt}"**:\n\n${bullets}${
+            images.length > 0 ? `\n\n🎨 **${images.length} image(s) generated** — see the preview below.` : ""
+          }`;
+        }
+
+        return { finalMessage, steps: plannedSteps, images };
+      };
+
+      if (wantsStream) {
+        const encoder = new TextEncoder();
+        const sseStream = new ReadableStream({
+          async start(controller) {
+            const sendEvt = (payload: Record<string, unknown>) => {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+            };
+            try {
+              const { finalMessage, steps, images } = await runAutoAgent((liveSteps) => {
+                sendEvt({ type: "agent_steps", steps: liveSteps });
+              });
+              sendEvt({ type: "delta", text: finalMessage });
+              await persistChatTurn(deviceId, targetConvId, userPrompt, finalMessage);
+              if (userEmail && finalMessage) {
+                saveChatMessage(userEmail, "user", userPrompt).catch(() => {});
+                saveChatMessage(userEmail, "assistant", finalMessage).catch(() => {});
+              }
+              sendEvt({
+                type: "done",
+                message: finalMessage,
+                agentSteps: steps,
+                images,
+                conversationId: targetConvId,
+              });
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : "Auto-Agent execution error.";
+              sendEvt({ type: "delta", text: msg });
+              sendEvt({ type: "done", message: msg, conversationId: targetConvId });
+            } finally {
+              controller.close();
+            }
+          },
+        });
+
+        return new Response(sseStream, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+          },
+        });
+      }
+
+      const { finalMessage, steps, images } = await runAutoAgent();
+      await persistChatTurn(deviceId, targetConvId, userPrompt, finalMessage);
+      if (userEmail && finalMessage) {
+        saveChatMessage(userEmail, "user", userPrompt).catch(() => {});
+        saveChatMessage(userEmail, "assistant", finalMessage).catch(() => {});
+      }
+      return NextResponse.json({
+        success: true,
+        data: { message: finalMessage, agentSteps: steps, images, conversationId: targetConvId },
+      });
+    }
+
+    // Automatic instant website generation (only when no image attachment is sent)
+    if (!hasAttachedImage && isWebsiteRequest(userPrompt, model)) {
+      try {
+        const generated = await generateSmartWebsite(userPrompt, undefined, byokKey);
+
+        const siteData = {
+          slug: generated.slug,
+          title: generated.title,
+          html: generated.html,
+          css: generated.css,
+          js: generated.js,
+          createdAt: new Date().toISOString(),
+        };
+        savePublishedSite(siteData);
+        const { getSupabaseConfig, saveGeneratedWebsiteToSupabase } = await import(
+          "@/lib/supabaseWebsites"
+        );
+        if (getSupabaseConfig()) {
+          await saveGeneratedWebsiteToSupabase({
+            slug: generated.slug,
+            title: generated.title,
+            prompt: userPrompt,
+            category: "chat",
+            html_content: generated.html,
+            user_email: null,
+          });
+        }
+
+        const liveUrl = `/sites/${generated.slug}`;
+
+        const replyContent = `🎉 **Aapki Website Successfully Ban Gayi Hai!**
+
+### 🌐 [**${generated.title}**](${liveUrl})
+> **Live URL:** [**${liveUrl}**](${liveUrl})  
+> *(Click the link above to view your responsive site live!)*
+
+---
+
+### ✨ Features Included:
+- 📱 **100% Fully Responsive:** Looks beautiful on mobile, tablet & desktop.
+- 🎨 **Modern Design:** Glassmorphism cards and smooth aura gradients.
+- ⚡ **Interactive Elements:** Real-time action handlers, interactive pricing, and CTA triggers.
+- 🔗 **Direct Live Link:** Active immediately without any waiting time.
+
+---
+
+### 🛠️ What would you like to do next?
+- 🚀 **[Open Live Site in New Tab](${liveUrl})**
+- 🎨 **[Edit & Customize in Web Studio](/websites)**
+- ☁️ **Deploy to Global Vercel:** Open Web Studio to deploy with 1 click to \`.vercel.app\``;
+
+        await persistChatTurn(deviceId, targetConvId, userPrompt, replyContent);
+
+        if (wantsStream) {
+          const encoder = new TextEncoder();
+          const sseStream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({ type: "delta", text: replyContent })}\n\n`
+                )
+              );
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    type: "done",
+                    message: replyContent,
+                    conversationId: targetConvId,
+                  })}\n\n`
+                )
+              );
+              controller.close();
+            },
+          });
+          return new Response(sseStream, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/event-stream; charset=utf-8",
+              "Cache-Control": "no-cache, no-transform",
+              Connection: "keep-alive",
+            },
+          });
+        }
+
+        return NextResponse.json({
+          success: true,
+          data: {
+            message: replyContent,
+            conversationId: targetConvId,
+            websiteData: {
+              slug: generated.slug,
+              title: generated.title,
+              liveUrl,
+            },
+          },
+        });
+      } catch (err) {
+        console.error("Failed smart website generation in chat:", err);
+      }
+    }
+
+    // Conversational + Multimodal Vision AI execution with strict Sovereign AI identity lock
+    const basePrompt =
+      model === "coder"
+        ? SYSTEM_PROMPTS.coder
+        : model === "websiteBuilder"
+          ? SYSTEM_PROMPTS.websiteBuilder
+          : SYSTEM_PROMPTS.default;
+    let systemPrompt = basePrompt.startsWith(SOVEREIGN_IDENTITY_INSTRUCTION)
+      ? basePrompt
+      : `${SOVEREIGN_IDENTITY_INSTRUCTION}\n\n${basePrompt}`;
+
+    // ─── RAG: inject relevant knowledge-base snippets if user has docs ────────
+    if (userEmail) {
+      try {
+        const docs = await listKnowledgeDocs(userEmail);
+        if (docs.length > 0) {
+          const snippets = extractRelevantSnippets(docs, userPrompt, 5);
+          if (snippets.length > 0) {
+            systemPrompt +=
+              "\n\n--- KNOWLEDGE BASE (ground your answer in these excerpts) ---\n" +
+              snippets.join("\n\n") +
+              "\n--- END KNOWLEDGE BASE ---";
+          }
+        }
+      } catch (ragErr) {
+        console.warn("[RAG] Could not load knowledge docs:", ragErr);
+      }
+    }
+
+    const persistedUserText = hasAttachedImage ? `[Image attached] ${userPrompt}` : userPrompt;
+
+    // Detect if live web search should be grounded (current events, live facts, search queries, or general queries without attached image)
+    const lowerPrompt = userPrompt.toLowerCase();
+    const isGroundingCandidate =
+      !hasAttachedImage &&
+      (lowerPrompt.includes("latest") ||
+        lowerPrompt.includes("today") ||
+        lowerPrompt.includes("news") ||
+        lowerPrompt.includes("price") ||
+        lowerPrompt.includes("live") ||
+        lowerPrompt.includes("current") ||
+        lowerPrompt.includes("weather") ||
+        lowerPrompt.includes("score") ||
+        lowerPrompt.includes("who is") ||
+        lowerPrompt.includes("search") ||
+        model === "general" ||
+        !model);
+
+    if (wantsStream) {
+      const encoder = new TextEncoder();
+      const sseStream = new ReadableStream({
+        async start(controller) {
+          let fullText = "";
+          try {
+            for await (const delta of streamChatWithGemini(
+              normalizedMessages,
+              systemPrompt,
+              byokKey,
+              isGroundingCandidate
+            )) {
+              fullText += delta;
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({ type: "delta", text: delta })}\n\n`
+                )
+              );
+            }
+          } catch (streamErr) {
+            console.error("[POST /api/chat] Stream error:", streamErr);
+            if (!fullText) {
+              fullText = "Unable to stream response right now. Please try again.";
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({ type: "delta", text: fullText })}\n\n`
+                )
+              );
+            }
+          }
+
+          await persistChatTurn(deviceId, targetConvId, persistedUserText, fullText);
+          // Save to Supabase chat_messages for signed-in users
+          if (userEmail && fullText) {
+            saveChatMessage(userEmail, "user", persistedUserText).catch(() => {});
+            saveChatMessage(userEmail, "assistant", fullText).catch(() => {});
+          }
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({
+                type: "done",
+                message: fullText,
+                conversationId: targetConvId,
+              })}\n\n`
+            )
+          );
+          controller.close();
+        },
+      });
+
+      return new Response(sseStream, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+        },
+      });
+    }
+
+    const responseText = await chatWithGemini(
+      normalizedMessages,
+      systemPrompt,
+      byokKey,
+      isGroundingCandidate
+    );
+    await persistChatTurn(deviceId, targetConvId, persistedUserText, responseText);
+    // Save to Supabase chat_messages for signed-in users
+    if (userEmail && responseText) {
+      saveChatMessage(userEmail, "user", persistedUserText).catch(() => {});
+      saveChatMessage(userEmail, "assistant", responseText).catch(() => {});
+    }
+
+    return NextResponse.json(
+      {
+        success: true,
+        data: { message: responseText, conversationId: targetConvId },
+      } satisfies ApiResponse<{ message: string; conversationId?: string }>,
+      { status: 200 }
+    );
+  } catch (error) {
+    console.error("[POST /api/chat] Error:", error);
+    const errorMessage =
+      error instanceof Error ? error.message : "Internal server error";
+
+    return NextResponse.json(
+      {
+        success: false,
+        error: errorMessage,
+      } satisfies ApiResponse,
+      { status: 500 }
+    );
+  }
+}
