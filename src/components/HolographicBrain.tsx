@@ -322,77 +322,103 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     spaceGroup.add(planetAmber);
 
     // =========================================================================
-    // 2. FOREGROUND 3D HOLOGRAPHIC ORB (VIVID NEON CYAN & DEEP GOLD)
+    // 2. FOREGROUND 3D HOLOGRAPHIC ORB (SMOOTH VOLUMETRIC ENERGY CORE & GYRO)
     // =========================================================================
     const orbGroup = new THREE.Group();
     orbGroup.position.set(0, 0.45, 0);
     scene.add(orbGroup);
 
-    // Faceted Glowing Core (Rich Saturated Gold)
-    const coreGeo = new THREE.IcosahedronGeometry(0.56, 1);
-    const coreMat = new THREE.MeshStandardMaterial({
-      color: 0xff9500,
-      emissive: 0xff7b00,
-      emissiveIntensity: 1.25,
-      roughness: 0.25,
-      metalness: 0.25,
-      flatShading: true,
+    // Smooth Volumetric Energy Core (Custom GLSL Fresnel + Plasma Shader)
+    const coreMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uCoreColor: { value: new THREE.Color(0xffaa00) },
+        uRimColor: { value: new THREE.Color(0xffffff) },
+      },
+      vertexShader: `
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+        varying vec3 vPosition;
+        void finalPosition() {}
+        void main() {
+          vPosition = position;
+          vNormal = normalize(normalMatrix * normal);
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          vViewDir = normalize(-mvPosition.xyz);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uCoreColor;
+        uniform vec3 uRimColor;
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+        varying vec3 vPosition;
+        void main() {
+          float plasma = sin(vPosition.x * 10.0 + uTime * 2.0) * cos(vPosition.y * 10.0 - uTime * 1.5);
+          float intensity = pow(1.0 - dot(vNormal, vViewDir), 2.5);
+          vec3 color = mix(uCoreColor, uRimColor, intensity + plasma * 0.15);
+          float glow = smoothstep(0.0, 1.0, intensity);
+          gl_FragColor = vec4(color + vec3(glow * 0.5), 0.92);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
-    const crystalCore = new THREE.Mesh(coreGeo, coreMat);
+    const crystalCore = new THREE.Mesh(new THREE.SphereGeometry(0.58, 64, 64), coreMat);
     orbGroup.add(crystalCore);
 
-    const coreEdges = new THREE.LineSegments(
-      new THREE.EdgesGeometry(coreGeo),
-      new THREE.LineBasicMaterial({ color: 0xfff099, transparent: true, opacity: 0.92 })
-    );
-    crystalCore.add(coreEdges);
-
-    // Subtle Core Aura Sprite
+    // Multi-layered Additive Glow Halo around the core
     const auraMat = new THREE.SpriteMaterial({
       map: createGlowTexture([
-        [0, 'rgba(255, 149, 0, 0.48)'],
-        [0.45, 'rgba(255, 123, 0, 0.14)'],
-        [1, 'rgba(255, 123, 0, 0.0)'],
+        [0, 'rgba(255, 255, 255, 0.95)'],
+        [0.2, 'rgba(255, 170, 0, 0.6)'],
+        [0.6, 'rgba(0, 245, 255, 0.15)'],
+        [1, 'rgba(0, 0, 0, 0.0)'],
       ]),
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.90,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     const coreAura = new THREE.Sprite(auraMat);
-    coreAura.scale.set(2.5, 2.5, 1);
+    coreAura.scale.set(2.8, 2.8, 1);
     orbGroup.add(coreAura);
 
-    // Inner Glowing Geodesic Wireframe Cage (Vivid Electric Cyan)
+    // Refined Ultra-Thin Neural Lattice & Holographic Wireframes
     const innerCageMat = new THREE.MeshBasicMaterial({
-      color: 0x00f0ff,
+      color: 0x00f5ff,
       wireframe: true,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.18,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const innerCage = new THREE.Mesh(new THREE.IcosahedronGeometry(1.12, 2), innerCageMat);
+    const innerCage = new THREE.Mesh(new THREE.IcosahedronGeometry(1.12, 3), innerCageMat);
     orbGroup.add(innerCage);
 
-    // Outer Geodesic Wireframe Mesh (Vivid Electric Cyan)
     const outerCageMat = new THREE.MeshBasicMaterial({
-      color: 0x00f0ff,
+      color: 0xffbe3b,
       wireframe: true,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.14,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const outerCage = new THREE.Mesh(new THREE.IcosahedronGeometry(1.62, 3), outerCageMat);
     orbGroup.add(outerCage);
 
-    // Dense Glowing Fibonacci Particle Shell
-    const shellCount = 2200;
+    // Crisp, Varying-Size Glowing Energy Nodes (Fibonacci Shell)
+    const shellCount = 1800;
     const shellGeo = new THREE.BufferGeometry();
     const shellPos = new Float32Array(shellCount * 3);
     const shellColors = new Float32Array(shellCount * 3);
     const shellRadius = 1.65;
+
+    const cCyan = new THREE.Color('#00f5ff');
+    const cGold = new THREE.Color('#ffbe3b');
 
     for (let i = 0; i < shellCount; i++) {
       const phi = Math.acos(1 - (2 * (i + 0.5)) / shellCount);
@@ -400,44 +426,60 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
       shellPos[i * 3] = shellRadius * Math.sin(phi) * Math.cos(theta);
       shellPos[i * 3 + 1] = shellRadius * Math.sin(phi) * Math.sin(theta);
       shellPos[i * 3 + 2] = shellRadius * Math.cos(phi);
+
+      const col = i % 2 === 0 ? cCyan : cGold;
+      shellColors[i * 3] = col.r;
+      shellColors[i * 3 + 1] = col.g;
+      shellColors[i * 3 + 2] = col.b;
     }
     shellGeo.setAttribute('position', new THREE.BufferAttribute(shellPos, 3));
     shellGeo.setAttribute('color', new THREE.BufferAttribute(shellColors, 3));
 
     const shellMat = new THREE.PointsMaterial({
-      size: 0.095,
+      size: 0.075,
       map: softDotTex,
       vertexColors: true,
       transparent: true,
-      opacity: 0.98,
+      opacity: 0.88,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     const particleShell = new THREE.Points(shellGeo, shellMat);
     orbGroup.add(particleShell);
 
-    // Sleek Thin Glowing Orbital Energy Rings (No bulky plastic hoops)
+    // Sleek Gyroscope Light Rings (3 Thin Angled Orbital Rings with TorusGeometry)
     const ring1Mat = new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
+      color: 0xffbe3b,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.45,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(1.86, 0.01, 12, 128), ring1Mat);
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(1.86, 0.006, 16, 128), ring1Mat);
     ring1.rotation.set(1.18, 0.38, 0.1);
     orbGroup.add(ring1);
 
     const ring2Mat = new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
+      color: 0x00f5ff,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.02, 0.009, 12, 128), ring2Mat);
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.08, 0.006, 16, 128), ring2Mat);
     ring2.rotation.set(-0.98, 0.52, 0.35);
     orbGroup.add(ring2);
+
+    const ring3Mat = new THREE.MeshBasicMaterial({
+      color: 0xff9500,
+      transparent: true,
+      opacity: 0.38,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ring3 = new THREE.Mesh(new THREE.TorusGeometry(2.28, 0.005, 16, 128), ring3Mat);
+    ring3.rotation.set(0.45, -0.85, 0.62);
+    orbGroup.add(ring3);
 
     // Glowing Energy Node Flares on Rings
     const flareGreen = new THREE.Sprite(
@@ -506,8 +548,8 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
       const cageColor = new THREE.Color(dark ? '#00f0ff' : '#059669');
       const blendMode = dark ? THREE.AdditiveBlending : THREE.NormalBlending;
 
-      coreMat.color.setHex(dark ? 0xff9500 : 0xe11d48);
-      coreMat.emissive.setHex(dark ? 0xff7b00 : 0xe11d48);
+      coreMat.uniforms.uCoreColor.value.set(dark ? '#ffaa00' : '#f43f5e');
+      coreMat.uniforms.uRimColor.value.set(dark ? '#ffffff' : '#ffe4e6');
       coreLight.color.setHex(dark ? 0xff9500 : 0xe11d48);
       rimLight1.color.copy(cageColor);
 
@@ -614,15 +656,15 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
       orbGroup.rotation.y += (targetRotY - orbGroup.rotation.y) * 0.08;
       orbGroup.rotation.x += (targetRotX - orbGroup.rotation.x) * 0.08;
 
-      crystalCore.rotation.y -= delta * 0.22;
-      crystalCore.rotation.x += delta * 0.1;
+      coreMat.uniforms.uTime.value = elapsed;
       innerCage.rotation.y += delta * 0.16;
       outerCage.rotation.y -= delta * 0.08;
       ring1.rotation.z += delta * 0.28;
       ring2.rotation.z -= delta * 0.22;
+      ring3.rotation.z += delta * 0.18;
       hudTicks.rotation.z -= delta * 0.04;
 
-      const pulse = 1 + Math.sin(elapsed * 2.0) * 0.03;
+      const pulse = 1 + Math.sin(elapsed * 2.5) * 0.04;
       crystalCore.scale.setScalar(pulse);
 
       // Independent Smooth Motion for Dark Mode Deep-Space Universe
