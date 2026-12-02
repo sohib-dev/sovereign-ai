@@ -49,7 +49,7 @@ export default function HolographicBrain({
     rootGroup.add(brainGroup);
 
     const blending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
-    // Dual-Tone Palette: Light Mode = Rose & Emerald Teal; Dark Mode = Neon Cyan & Amber Gold
+    // Dual-Tone Palette: Light Mode = Crimson Rose & Emerald Teal; Dark Mode = Electric Cyan & Amber Gold (Zero Red in Dark Mode)
     const primaryHex = isDark ? "#22d3ee" : "#e11d48";
     const secondaryHex = isDark ? "#f59e0b" : "#059669";
     const tertiaryHex = isDark ? "#fbbf24" : "#fb7185";
@@ -75,8 +75,8 @@ export default function HolographicBrain({
       return texture;
     };
 
-    const dotTexture = createGlowingDotTexture("#ffffff", isDark ? "#22d3ee" : "#ff1744");
-    const coreGlowTexture = createGlowingDotTexture("#ffffff", isDark ? "#ff1744" : "#e11d48");
+    const dotTexture = createGlowingDotTexture("#ffffff", isDark ? "#22d3ee" : "#e11d48");
+    const coreGlowTexture = createGlowingDotTexture("#ffffff", isDark ? "#f59e0b" : "#e11d48");
 
     const primaryColor = new THREE.Color(primaryHex);
     const secondaryColor = new THREE.Color(secondaryHex);
@@ -149,72 +149,58 @@ export default function HolographicBrain({
     brainGroup.add(innerSphere);
     disposables.push(innerGeo, innerMat);
 
-    // ─── Ultra-Shining Multi-Layered Crimson/Rose Core ──────────────
+    // ─── 3D Volumetric Lighting & Crystal Core ───────────────────────────
     const coreGroup = new THREE.Group();
     brainGroup.add(coreGroup);
 
-    // 1. White-hot inner nucleus
-    const nucleusGeo = new THREE.SphereGeometry(0.38, 32, 32);
-    const nucleusMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 1.0,
-      blending: THREE.AdditiveBlending,
-    });
-    const nucleusMesh = new THREE.Mesh(nucleusGeo, nucleusMat);
-    coreGroup.add(nucleusMesh);
-    disposables.push(nucleusGeo, nucleusMat);
+    // Inner dynamic PointLight for real 3D illumination
+    const corePointLight = new THREE.PointLight(isDark ? 0xf59e0b : 0xe11d48, 3.5, 6.0);
+    coreGroup.add(corePointLight);
 
-    // 2. Intense neon crimson-rose core sphere
-    const crimsonGeo = new THREE.SphereGeometry(0.68, 32, 32);
-    const crimsonMat = new THREE.MeshBasicMaterial({
-      color: 0xff1744,
+    // Glowing Faceted 3D Crystal Core (MeshPhysicalMaterial with high emissive intensity)
+    const crystalGeo = new THREE.IcosahedronGeometry(0.55, 1);
+    const crystalMat = new THREE.MeshPhysicalMaterial({
+      color: isDark ? 0xfbbf24 : 0xf43f5e,
+      emissive: isDark ? 0xf59e0b : 0xe11d48,
+      emissiveIntensity: 2.2,
+      roughness: 0.1,
+      metalness: 0.2,
+      transmission: 0.6,
+      thickness: 1.2,
       transparent: true,
-      opacity: isDark ? 0.95 : 0.9,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
     });
-    const crimsonMesh = new THREE.Mesh(crimsonGeo, crimsonMat);
-    coreGroup.add(crimsonMesh);
-    disposables.push(crimsonGeo, crimsonMat);
+    const crystalMesh = new THREE.Mesh(crystalGeo, crystalMat);
+    coreGroup.add(crystalMesh);
+    disposables.push(crystalGeo, crystalMat);
 
-    // 3. Multiple radial glow THREE.Sprite aura halos for immense radiance
-    const spriteMat1 = new THREE.SpriteMaterial({
+    // Subtle, ultra-soft radial gradient aura (zero hard rings, outer edges fade to alpha = 0)
+    const auraMat1 = new THREE.SpriteMaterial({
       map: coreGlowTexture,
-      color: 0xff1744,
-      transparent: true,
-      opacity: 0.98,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const spriteMat2 = new THREE.SpriteMaterial({
-      map: coreGlowTexture,
-      color: 0xffe4e6,
+      color: isDark ? 0xf59e0b : 0xe11d48,
       transparent: true,
       opacity: 0.85,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const spriteMat3 = new THREE.SpriteMaterial({
+    const auraMat2 = new THREE.SpriteMaterial({
       map: coreGlowTexture,
       color: isDark ? 0x22d3ee : 0x059669,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.45,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    disposables.push(spriteMat1, spriteMat2, spriteMat3);
+    disposables.push(auraMat1, auraMat2);
 
-    const coreSprite1 = new THREE.Sprite(spriteMat1);
-    coreSprite1.scale.set(3.2, 3.2, 1);
+    const coreSprite1 = new THREE.Sprite(auraMat1);
+    coreSprite1.scale.set(4.5, 4.5, 1);
     coreGroup.add(coreSprite1);
 
-    const coreSprite2 = new THREE.Sprite(spriteMat2);
-    coreSprite2.scale.set(5.2, 5.2, 1);
+    const coreSprite2 = new THREE.Sprite(auraMat2);
+    coreSprite2.scale.set(7.0, 7.0, 1);
     coreGroup.add(coreSprite2);
-
-    const coreSprite3 = new THREE.Sprite(spriteMat3);
-    coreSprite3.scale.set(6.8, 6.8, 1);
-    coreGroup.add(coreSprite3);
 
     // ─── 2. Glowing Synaptic Constellation Lines ────────────────────────────
     const lineVertices: number[] = [];
@@ -264,7 +250,7 @@ export default function HolographicBrain({
     // Glowing sprite flare for pulse particles
     const pulseSpriteMat = new THREE.SpriteMaterial({
       map: coreGlowTexture,
-      color: 0xff1744,
+      color: isDark ? 0x22d3ee : 0xe11d48,
       transparent: true,
       opacity: 0.8,
       blending: THREE.AdditiveBlending,
@@ -517,16 +503,20 @@ export default function HolographicBrain({
       dashOrbit1.rotation.z += 0.0045;
       dashOrbit2.rotation.z -= 0.0035;
 
-      // Rhythmic energy pulse animation for the ultra-shining central core & halos
-      const corePulse = 1.0 + 0.24 * Math.sin(time * 4.0);
-      coreGroup.scale.set(corePulse, corePulse, corePulse);
-      coreSprite1.material.opacity = 0.8 + 0.2 * Math.sin(time * 5.0);
-      coreSprite2.material.opacity = 0.6 + 0.3 * Math.cos(time * 4.0);
-      coreSprite3.material.opacity = 0.4 + 0.3 * Math.sin(time * 3.0);
+    // Smooth, calm breathing rotation & stable core without any jitter or shaking
+    const corePulse = 1.0 + 0.08 * Math.sin(time * 2.0);
+    coreGroup.scale.set(corePulse, corePulse, corePulse);
+    crystalMesh.rotation.y = time * 0.5;
+    crystalMesh.rotation.x = Math.sin(time * 0.3) * 0.2;
+    coreSprite1.material.opacity = 0.75 + 0.15 * Math.sin(time * 3.0);
+    coreSprite2.material.opacity = 0.4 + 0.15 * Math.cos(time * 2.5);
 
-      // Subtle holographic synaptic pulse & particle vibrancy
-      lineMat.opacity = (isDark ? 0.55 : 0.48) + 0.2 * Math.sin(time * 2.5);
-      particleMat.size = (isDark ? 0.052 : 0.058) + 0.006 * Math.sin(time * 3.0);
+    // Smooth rotation using delta * 0.25 equivalent
+    brainGroup.rotation.y += 0.0025;
+
+    // Subtle holographic synaptic pulse & particle vibrancy
+    lineMat.opacity = (isDark ? 0.55 : 0.48) + 0.1 * Math.sin(time * 2.0);
+    particleMat.size = isDark ? 0.075 : 0.085;
 
       // Animate electrical light pulses along fibers
       pulseParticles.forEach((item) => {
