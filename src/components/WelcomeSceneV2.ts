@@ -270,9 +270,9 @@ export function createWelcomeAndFlightScene(opts: {
 
     const glowTex = track(
       createProceduralNebulaTexture(
-        `rgba(${Math.round(cCore.r * 255)}, ${Math.round(cCore.g * 255)}, ${Math.round(cCore.b * 255)}, 0.75)`,
-        `rgba(${Math.round(cMid.r * 255)}, ${Math.round(cMid.g * 255)}, ${Math.round(cMid.b * 255)}, 0.42)`,
-        `rgba(${Math.round(cOuter.r * 255)}, ${Math.round(cOuter.g * 255)}, ${Math.round(cOuter.b * 255)}, 0.12)`,
+        `rgba(${Math.round(cCore.r * 255)}, ${Math.round(cCore.g * 255)}, ${Math.round(cCore.b * 255)}, 0.42)`,
+        `rgba(${Math.round(cMid.r * 255)}, ${Math.round(cMid.g * 255)}, ${Math.round(cMid.b * 255)}, 0.22)`,
+        `rgba(${Math.round(cOuter.r * 255)}, ${Math.round(cOuter.g * 255)}, ${Math.round(cOuter.b * 255)}, 0.05)`,
         256
       )
     );
@@ -280,14 +280,14 @@ export function createWelcomeAndFlightScene(opts: {
       new THREE.MeshBasicMaterial({
         map: glowTex,
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.34,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
       })
     );
     const glowPlane = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(cfg.radius * 2.3, cfg.radius * 2.3)),
+      track(new THREE.PlaneGeometry(cfg.radius * 1.65, cfg.radius * 1.65)),
       glowMat
     );
     glowPlane.rotation.x = Math.PI / 2;
@@ -393,21 +393,21 @@ export function createWelcomeAndFlightScene(opts: {
     new THREE.MeshBasicMaterial({
       map: track(
         createProceduralNebulaTexture(
-          'rgba(236, 72, 153, 0.52)',
-          'rgba(139, 92, 246, 0.32)',
-          'rgba(88, 28, 135, 0.08)',
+          'rgba(236, 72, 153, 0.36)',
+          'rgba(139, 92, 246, 0.2)',
+          'rgba(88, 28, 135, 0.04)',
           256
         )
       ),
       transparent: true,
-      opacity: 0.7,
+      opacity: 0.34,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     })
   );
-  const heroBHNebula = new THREE.Mesh(track(new THREE.PlaneGeometry(16, 12)), heroBHNebulaMat);
-  heroBHNebula.position.set(-12.4, 2.2, -19);
+  const heroBHNebula = new THREE.Mesh(track(new THREE.PlaneGeometry(11.5, 8.8)), heroBHNebulaMat);
+  heroBHNebula.position.set(-12.2, 2.5, -19);
   heroBHNebula.rotation.z = 0.22;
   spaceGroup.add(heroBHNebula);
 
@@ -441,15 +441,15 @@ export function createWelcomeAndFlightScene(opts: {
           float r = length(p);
           if (r > 1.0) discard;
           float pulse = 0.92 + 0.08 * sin(uTime * 1.8);
-          float core = exp(-r * 8.5) * 1.65 * pulse;
-          float softGlow = exp(-r * 3.4) * 0.6;
-          float hFlare = exp(-abs(p.y) * 30.0) * exp(-abs(p.x) * 2.8);
-          float vFlare = exp(-abs(p.x) * 30.0) * exp(-abs(p.y) * 2.8);
+          float core = exp(-r * 10.2) * 1.45 * pulse;
+          float softGlow = exp(-r * 5.2) * 0.34;
+          float hFlare = exp(-abs(p.y) * 34.0) * exp(-abs(p.x) * 3.1);
+          float vFlare = exp(-abs(p.x) * 34.0) * exp(-abs(p.y) * 3.1);
           vec2 dp = vec2(p.x + p.y, p.x - p.y) * 0.7071;
-          float dFlare = (exp(-abs(dp.y) * 38.0) * exp(-abs(dp.x) * 5.0) + exp(-abs(dp.x) * 38.0) * exp(-abs(dp.y) * 5.0)) * 0.45;
-          float flares = (hFlare + vFlare + dFlare) * 0.85;
-          float edgeFade = smoothstep(1.0, 0.42, r);
-          vec3 col = vec3(0.98, 0.99, 1.0) * (core + flares * 0.85) + vec3(0.45, 0.94, 1.0) * (softGlow + flares * 0.3);
+          float dFlare = (exp(-abs(dp.y) * 42.0) * exp(-abs(dp.x) * 5.5) + exp(-abs(dp.x) * 42.0) * exp(-abs(dp.y) * 5.5)) * 0.42;
+          float flares = (hFlare + vFlare + dFlare) * 0.75;
+          float edgeFade = smoothstep(0.92, 0.34, r);
+          vec3 col = vec3(0.98, 0.99, 1.0) * (core + flares * 0.78) + vec3(0.32, 0.88, 1.0) * (softGlow + flares * 0.34);
           gl_FragColor = vec4(col, clamp((core + softGlow + flares) * edgeFade * uOpacity, 0.0, 1.0));
         }
       `,
@@ -570,33 +570,33 @@ export function createWelcomeAndFlightScene(opts: {
             // Radial explosive tendrils & gaseous ejecta turbulence
             float nBlast = fbm(vec2(cos(ang) * 2.8 + sin(ang) * 1.3, r * 5.2 - uTime * 0.22));
             float nSwirl = fbm(p * 3.6 + vec2(uTime * 0.07, -uTime * 0.06));
-            float blastRays = pow(clamp(nBlast * 0.72 + nSwirl * 0.36, 0.0, 1.0), 1.65) * exp(-r * 2.3);
+            float blastRays = pow(clamp(nBlast * 0.72 + nSwirl * 0.36, 0.0, 1.0), 1.75) * exp(-r * 3.25);
 
             // Sharp 8-ray multi-length starburst diffraction spikes
-            float hvSpike = exp(-abs(p.y) * 62.0) * exp(-abs(p.x) * 1.9)
-                          + exp(-abs(p.x) * 62.0) * exp(-abs(p.y) * 1.9);
+            float hvSpike = exp(-abs(p.y) * 66.0) * exp(-abs(p.x) * 2.2)
+                          + exp(-abs(p.x) * 66.0) * exp(-abs(p.y) * 2.2);
             vec2 dp = vec2(p.x + p.y, p.x - p.y) * 0.7071;
-            float diagSpike = (exp(-abs(dp.y) * 72.0) * exp(-abs(dp.x) * 3.1)
-                             + exp(-abs(dp.x) * 72.0) * exp(-abs(dp.y) * 3.1)) * 0.65;
-            float subRays = pow(max(0.0, cos(ang * 4.0 + nSwirl * 0.85)), 16.0) * exp(-r * 2.75) * 0.65;
-            float starburst = (hvSpike * 1.25 + diagSpike + subRays) * pulse;
+            float diagSpike = (exp(-abs(dp.y) * 76.0) * exp(-abs(dp.x) * 3.5)
+                             + exp(-abs(dp.x) * 76.0) * exp(-abs(dp.y) * 3.5)) * 0.62;
+            float subRays = pow(max(0.0, cos(ang * 4.0 + nSwirl * 0.85)), 18.0) * exp(-r * 3.4) * 0.58;
+            float starburst = (hvSpike * 1.15 + diagSpike + subRays) * pulse;
 
-            // Radiant nucleus & expanding coronal cloud
-            float nucleus = exp(-r * 13.0) * 2.0 * pulse + exp(-r * 5.2) * 0.9;
-            float corona = exp(-r * 2.95) * (0.42 + 0.58 * nSwirl);
-            float edgeFade = smoothstep(1.0, 0.26, r);
+            // Radiant nucleus & saturated coronal cloud (tight falloff to avoid white fog)
+            float nucleus = exp(-r * 15.5) * 1.45 * pulse + exp(-r * 6.5) * 0.48;
+            float corona = exp(-r * 4.8) * (0.28 + 0.52 * nSwirl);
+            float edgeFade = smoothstep(0.92, 0.22, r);
 
-            vec3 col = uCoreColor * (nucleus + starburst * 0.9)
-                     + uInnerColor * (corona * 0.85 + starburst * 0.45)
-                     + mix(uMidColor, uOuterColor, smoothstep(0.18, 0.78, r)) * (blastRays * 1.35 + corona * 0.45);
+            vec3 col = uCoreColor * (nucleus * 0.85 + starburst * 0.72)
+                     + uInnerColor * (corona * 0.78 + starburst * 0.52)
+                     + mix(uMidColor, uOuterColor, smoothstep(0.14, 0.68, r)) * (blastRays * 1.2 + corona * 0.7);
 
-            float alpha = clamp((nucleus + starburst * 0.95 + blastRays * 0.9 + corona * 0.55) * edgeFade * uOpacity, 0.0, 1.0);
+            float alpha = clamp((nucleus * 0.78 + starburst * 0.88 + blastRays * 0.76 + corona * 0.42) * edgeFade * uOpacity, 0.0, 1.0);
             gl_FragColor = vec4(col, alpha);
           }
         `,
       })
     );
-    const billboardPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(18.5, 18.5)), coreMat);
+    const billboardPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(13.2, 13.2)), coreMat);
     group.add(billboardPlane);
 
     // Layer B: Two Orthogonal Tilted 3D Expanding Wispy Shockwave Shells
@@ -659,11 +659,11 @@ export function createWelcomeAndFlightScene(opts: {
 
               // Shredded wispy outer rim so it never reads as a solid hard circle
               float angularClump = smoothstep(0.22, 0.85, fbm(vec2(cos(ang) * 2.5, sin(ang) * 2.5 + uTime * 0.06)));
-              float wisp = (ringA + ringB) * (0.45 + 0.85 * ridge) * (0.45 + 0.65 * angularClump);
-              float edgeFade = smoothstep(0.08, 0.24, r) * smoothstep(1.0, 0.62, r);
+              float wisp = (ringA + ringB) * (0.45 + 0.78 * ridge) * (0.42 + 0.62 * angularClump);
+              float edgeFade = smoothstep(0.08, 0.24, r) * smoothstep(0.92, 0.54, r);
 
-              vec3 col = mix(uShockColor, uOuterColor, smoothstep(0.25, 0.88, r));
-              gl_FragColor = vec4(col * (0.85 + 0.65 * ridge), clamp(wisp * edgeFade * uOpacity, 0.0, 1.0));
+              vec3 col = mix(uShockColor, uOuterColor, smoothstep(0.22, 0.82, r));
+              gl_FragColor = vec4(col * (0.76 + 0.48 * ridge), clamp(wisp * edgeFade * uOpacity, 0.0, 1.0));
             }
           `,
         })
@@ -674,20 +674,20 @@ export function createWelcomeAndFlightScene(opts: {
       return uniforms;
     };
 
-    const shellUniforms1 = makeShockShell(1.04, -0.42, 0.34, 0.0, 16.5);
-    const shellUniforms2 = makeShockShell(-0.76, 0.62, -0.38, 0.28, 15.2);
+    const shellUniforms1 = makeShockShell(1.04, -0.42, 0.34, 0.0, 12.0);
+    const shellUniforms2 = makeShockShell(-0.76, 0.62, -0.38, 0.28, 11.2);
 
     // Layer C: 3D Radiant Core Sphere & Volumetric Multi-Ray Starburst Spikes
     const coreSphereMat = track(
       new THREE.MeshBasicMaterial({
         color: cCore,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.68,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
     );
-    const coreSphere = new THREE.Mesh(track(new THREE.SphereGeometry(0.32, 20, 20)), coreSphereMat);
+    const coreSphere = new THREE.Mesh(track(new THREE.SphereGeometry(0.22, 20, 20)), coreSphereMat);
     group.add(coreSphere);
 
     const rayCount = isMobile ? 22 : 44;
@@ -710,14 +710,14 @@ export function createWelcomeAndFlightScene(opts: {
         dx /= mag;
         dy /= mag;
         dz /= mag;
-        len = 4.6 + Math.random() * 2.2;
+        len = 3.6 + Math.random() * 1.7;
       } else {
         const theta = Math.random() * Math.PI * 2;
         const phi = Math.acos(2 * Math.random() - 1);
         dx = Math.sin(phi) * Math.cos(theta);
         dy = Math.sin(phi) * Math.sin(theta);
         dz = Math.cos(phi);
-        len = 2.0 + Math.pow(Math.random(), 0.7) * 4.0;
+        len = 1.6 + Math.pow(Math.random(), 0.7) * 2.8;
       }
 
       rayPos[i * 6] = dx * 0.12;
@@ -880,19 +880,19 @@ export function createWelcomeAndFlightScene(opts: {
           float n1 = fbm(p * 2.1 + vec2(0.3, -0.4));
           float n2 = fbm(p * 4.2 - vec2(0.5, 0.3));
           float ridge = pow(clamp(1.0 - abs(n2 * 2.0 - 1.0), 0.0, 1.0), 2.6);
-          float cloud = smoothstep(0.32, 0.9, n1 * 0.65 + n2 * 0.35);
-          float edge = smoothstep(1.0, 0.45, r);
-          vec3 col = vec3(0.08, 0.28, 0.86) * cloud * 0.72 + vec3(0.22, 0.68, 0.96) * ridge * 0.58;
-          gl_FragColor = vec4(col, clamp((cloud * 0.58 + ridge * 0.45) * edge * uOpacity, 0.0, 1.0));
+          float cloud = smoothstep(0.34, 0.9, n1 * 0.65 + n2 * 0.35);
+          float edge = smoothstep(0.92, 0.35, r);
+          vec3 col = vec3(0.05, 0.22, 0.88) * cloud * 0.68 + vec3(0.14, 0.56, 0.96) * ridge * 0.5;
+          gl_FragColor = vec4(col, clamp((cloud * 0.52 + ridge * 0.42) * edge * uOpacity, 0.0, 1.0));
         }
       `,
     })
   );
   const heroRightBlueNebula = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(18, 16)),
+    track(new THREE.PlaneGeometry(12.5, 11.0)),
     heroRightBlueMat
   );
-  heroRightBlueNebula.position.set(11.8, 1.4, -18);
+  heroRightBlueNebula.position.set(12.2, 2.0, -19.0);
   heroRightBlueNebula.rotation.z = -0.35;
   spaceGroup.add(heroRightBlueNebula);
 
@@ -1827,26 +1827,26 @@ export function createWelcomeAndFlightScene(opts: {
     new THREE.SpriteMaterial({
       map: softDotTex,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.46,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
   );
   const coreAura = new THREE.Sprite(auraMat);
-  coreAura.scale.set(2.85, 2.85, 1);
+  coreAura.scale.set(2.25, 2.25, 1);
   orbGroup.add(coreAura);
 
   const innerAuraMat = track(
     new THREE.SpriteMaterial({
       map: softDotTex,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.52,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
   );
   const innerAura = new THREE.Sprite(innerAuraMat);
-  innerAura.scale.set(1.75, 1.75, 1);
+  innerAura.scale.set(1.45, 1.45, 1);
   orbGroup.add(innerAura);
 
   const innerCageMat = track(
@@ -2059,19 +2059,19 @@ export function createWelcomeAndFlightScene(opts: {
     tickMat.color.copy(primary);
 
     auraMat.blending = blendMode;
-    auraMat.opacity = dark ? 0.9 : 0.45;
+    auraMat.opacity = dark ? 0.46 : 0.36;
     auraMat.map = track(
       createGlowTexture(
         dark
           ? [
-              [0, 'rgba(255, 175, 45, 0.58)'],
-              [0.35, 'rgba(255, 125, 0, 0.22)'],
-              [0.7, 'rgba(255, 100, 0, 0.06)'],
+              [0, 'rgba(255, 175, 45, 0.38)'],
+              [0.35, 'rgba(255, 125, 0, 0.14)'],
+              [0.7, 'rgba(255, 100, 0, 0.03)'],
               [1, 'rgba(255, 100, 0, 0.0)'],
             ]
           : [
-              [0, 'rgba(225, 29, 72, 0.28)'],
-              [0.4, 'rgba(251, 113, 133, 0.1)'],
+              [0, 'rgba(225, 29, 72, 0.24)'],
+              [0.4, 'rgba(251, 113, 133, 0.08)'],
               [1, 'rgba(225, 29, 72, 0.0)'],
             ]
       )
@@ -2079,7 +2079,7 @@ export function createWelcomeAndFlightScene(opts: {
     auraMat.needsUpdate = true;
 
     innerAuraMat.blending = blendMode;
-    innerAuraMat.opacity = dark ? 0.82 : 0.42;
+    innerAuraMat.opacity = dark ? 0.52 : 0.35;
     innerAuraMat.map = track(
       createGlowTexture(
         dark
@@ -2140,16 +2140,16 @@ export function createWelcomeAndFlightScene(opts: {
         heroBHUniforms.uTime.value = elapsed;
         heroBHUniforms.uOpacity.value = backdropFade;
         heroBHDiskUniforms.uTime.value = elapsed;
-        heroBHDiskUniforms.uOpacity.value = 0.94 * backdropFade;
-        heroBHNebulaMat.opacity = 0.7 * backdropFade;
+        heroBHDiskUniforms.uOpacity.value = 0.88 * backdropFade;
+        heroBHNebulaMat.opacity = 0.32 * backdropFade;
         heroBHPlane.quaternion.copy(camera.quaternion);
       }
 
       heroWHGroup.visible = heroVisible;
       if (heroVisible) {
         heroWHUniforms.uTime.value = elapsed;
-        heroWHUniforms.uOpacity.value = backdropFade;
-        heroWHStreamMat.opacity = 0.85 * backdropFade;
+        heroWHUniforms.uOpacity.value = 0.78 * backdropFade;
+        heroWHStreamMat.opacity = 0.72 * backdropFade;
         const whAttr = heroWHGeo.getAttribute('position') as THREE.BufferAttribute;
         for (let i = 0; i < heroWHStreamCount; i++) {
           heroWHRadii[i] += delta * 2.2;
@@ -2165,23 +2165,23 @@ export function createWelcomeAndFlightScene(opts: {
         if (!heroVisible) return;
         const localT = elapsed + idx * 1.9;
         sn.coreUniforms.uTime.value = localT;
-        sn.coreUniforms.uOpacity.value = 0.96 * backdropFade;
+        sn.coreUniforms.uOpacity.value = 0.38 * backdropFade;
         sn.shellUniforms1.uTime.value = localT;
-        sn.shellUniforms1.uOpacity.value = 0.86 * backdropFade;
+        sn.shellUniforms1.uOpacity.value = 0.32 * backdropFade;
         sn.shellUniforms2.uTime.value = localT;
-        sn.shellUniforms2.uOpacity.value = 0.78 * backdropFade;
-        sn.coreSphereMat.opacity = 0.92 * backdropFade;
+        sn.shellUniforms2.uOpacity.value = 0.28 * backdropFade;
+        sn.coreSphereMat.opacity = 0.65 * backdropFade;
         sn.coreSphere.scale.setScalar(1 + Math.sin(localT * 2.2) * 0.08);
-        sn.rayMat.opacity = 0.78 * backdropFade;
+        sn.rayMat.opacity = 0.48 * backdropFade;
         sn.rayLines.rotation.z += delta * 0.045 * sn.rotDir;
         sn.rayLines.rotation.y += delta * 0.03 * sn.rotDir;
         sn.shellGroup.rotation.z += delta * 0.055 * sn.rotDir;
         sn.billboardPlane.quaternion.copy(camera.quaternion);
-        sn.eMat.opacity = 0.92 * backdropFade;
+        sn.eMat.opacity = 0.58 * backdropFade;
         const attr = sn.eGeo.getAttribute('position') as THREE.BufferAttribute;
         for (let i = 0; i < sn.emberN; i++) {
           sn.eRadii[i] += delta * 1.1 * sn.eSpeeds[i];
-          if (sn.eRadii[i] > 7.8) sn.eRadii[i] = 0.45;
+          if (sn.eRadii[i] > 6.2) sn.eRadii[i] = 0.45;
           const r = sn.eRadii[i];
           attr.setXYZ(i, sn.eDirs[i * 3] * r, sn.eDirs[i * 3 + 1] * r, sn.eDirs[i * 3 + 2] * r);
         }
@@ -2189,17 +2189,17 @@ export function createWelcomeAndFlightScene(opts: {
       });
 
       heroGoldGalaxy.group.visible = heroVisible;
-      heroGoldGalaxy.ptsMat.opacity = 0.92 * backdropFade;
-      heroGoldGalaxy.glowMat.opacity = 0.65 * backdropFade;
+      heroGoldGalaxy.ptsMat.opacity = 0.88 * backdropFade;
+      heroGoldGalaxy.glowMat.opacity = 0.34 * backdropFade;
       heroGoldGalaxy.group.rotation.y += delta * 0.07;
 
       heroRightBlueNebula.visible = heroVisible;
       heroRightBlueUniforms.uTime.value = elapsed;
-      heroRightBlueUniforms.uOpacity.value = 0.42 * backdropFade;
+      heroRightBlueUniforms.uOpacity.value = 0.32 * backdropFade;
 
       heroBlueGalaxy.group.visible = heroVisible;
-      heroBlueGalaxy.ptsMat.opacity = 0.9 * backdropFade;
-      heroBlueGalaxy.glowMat.opacity = 0.6 * backdropFade;
+      heroBlueGalaxy.ptsMat.opacity = 0.86 * backdropFade;
+      heroBlueGalaxy.glowMat.opacity = 0.32 * backdropFade;
       heroBlueGalaxy.group.rotation.y -= delta * 0.07;
 
       planetSilhouette.visible = heroVisible;

@@ -100,7 +100,7 @@ export default function HolographicBrainV2({
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = isDarkRef.current ? 1.08 : 0.96;
+    renderer.toneMappingExposure = isDarkRef.current ? 1.0 : 0.96;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.domElement.style.display = "block";
     renderer.domElement.style.width = "100%";
@@ -120,9 +120,9 @@ export default function HolographicBrainV2({
 
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        0.48,
-        0.6,
-        0.1
+        0.38,
+        0.35,
+        0.78
       );
       composer.addPass(bloomPass);
 
@@ -228,7 +228,7 @@ export default function HolographicBrainV2({
         const bgHex = isDark ? 0x02030a : 0xf1f5f9;
         (scene.background as THREE.Color).setHex(bgHex);
         fog.color.setHex(bgHex);
-        renderer.toneMappingExposure = isDark ? 1.08 : 0.96;
+        renderer.toneMappingExposure = isDark ? 1.0 : 0.96;
         welcomeScene.syncTheme(isDark);
       }
 
@@ -291,15 +291,15 @@ export default function HolographicBrainV2({
 
       // Dynamic fog & bloom tuning across Welcome -> Cosmic Web
       fog.density = isDark
-        ? 0.0042 - finaleWeight * 0.0021
+        ? 0.0024 - finaleWeight * 0.0012
         : 0.0045 - finaleWeight * 0.0018;
 
       if (bloomPass) {
-        const darkBloom = 0.48 + finaleWeight * 0.72 + speedFactor * 0.14;
-        const lightBloom = 0.22 + finaleWeight * 0.3;
+        const darkBloom = 0.38 + finaleWeight * 0.28 + speedFactor * 0.06;
+        const lightBloom = 0.16 + finaleWeight * 0.18;
         bloomPass.strength = isDark ? darkBloom : lightBloom;
-        bloomPass.radius = isDark ? 0.6 : 0.42;
-        bloomPass.threshold = isDark ? 0.1 : 0.28;
+        bloomPass.radius = isDark ? 0.35 : 0.28;
+        bloomPass.threshold = isDark ? 0.78 : 0.84;
       }
 
       welcomeScene.update({
