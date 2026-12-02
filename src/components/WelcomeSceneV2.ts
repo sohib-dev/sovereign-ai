@@ -17,6 +17,44 @@ export function createGlowTexture(stops: [number, string][], size = 128): THREE.
   return tex;
 }
 
+export function createStarGlintTexture(size = 128): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const c = size / 2;
+    const halo = ctx.createRadialGradient(c, c, 0, c, c, c * 0.9);
+    halo.addColorStop(0, 'rgba(255,255,255,1.0)');
+    halo.addColorStop(0.18, 'rgba(255,255,255,0.75)');
+    halo.addColorStop(0.45, 'rgba(255,255,255,0.16)');
+    halo.addColorStop(1, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.save();
+    ctx.translate(c, c);
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      const grad = ctx.createLinearGradient(0, 0, c * 0.95, 0);
+      grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+      grad.addColorStop(0.5, 'rgba(255,255,255,0.28)');
+      grad.addColorStop(1, 'rgba(255,255,255,0.0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, -size * 0.022);
+      ctx.lineTo(c * 0.95, 0);
+      ctx.lineTo(0, size * 0.022);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createProceduralNebulaTexture(
   coreRgba: string,
   midRgba: string,
@@ -163,6 +201,7 @@ export function createWelcomeAndFlightScene(opts: {
       [1, 'rgba(255, 255, 255, 0.0)'],
     ])
   );
+  const starGlintTex = track(createStarGlintTexture(128));
 
   // =========================================================================
   // 1. HERO PERIPHERAL DEEP-SPACE UNIVERSE (0% WELCOME SCREEN)
@@ -459,16 +498,46 @@ export function createWelcomeAndFlightScene(opts: {
   );
   heroWHGroup.add(new THREE.Points(heroWHGeo, heroWHStreamMat));
 
-  // Mid-Left & Mid-Right Luminous Pinkish-Rose, Crimson-Red & Fiery-Orange Supernovas
-  const createHeroSupernova = (x: number, y: number, z: number, scale: number) => {
+  // Mid-Left (Rose-Pink / Magenta) & Mid-Right (Fiery Crimson-Orange / Gold) 3D Supernova Remnants
+  type HeroSupernovaPalette = {
+    coreHex: string;
+    innerHex: string;
+    midHex: string;
+    outerHex: string;
+    shockHex: string;
+    particleHexes: string[];
+    rotDir: number;
+  };
+
+  const createHeroSupernova = (
+    x: number,
+    y: number,
+    z: number,
+    scale: number,
+    palette: HeroSupernovaPalette
+  ) => {
     const group = new THREE.Group();
     group.position.set(x, y, z);
     group.scale.setScalar(scale);
 
-    const uniforms = { uTime: { value: 0 }, uOpacity: { value: 1 } };
-    const mat = track(
+    const cCore = new THREE.Color(palette.coreHex);
+    const cInner = new THREE.Color(palette.innerHex);
+    const cMid = new THREE.Color(palette.midHex);
+    const cOuter = new THREE.Color(palette.outerHex);
+    const cShock = new THREE.Color(palette.shockHex);
+
+    // Layer A: Facing Radiant Core, Radial Ejecta Tendrils & Multi-Ray Starburst Diffraction Spikes
+    const coreUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 1 },
+      uCoreColor: { value: cCore },
+      uInnerColor: { value: cInner },
+      uMidColor: { value: cMid },
+      uOuterColor: { value: cOuter },
+    };
+    const coreMat = track(
       new THREE.ShaderMaterial({
-        uniforms,
+        uniforms: coreUniforms,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
@@ -483,6 +552,10 @@ export function createWelcomeAndFlightScene(opts: {
         fragmentShader: `
           uniform float uTime;
           uniform float uOpacity;
+          uniform vec3 uCoreColor;
+          uniform vec3 uInnerColor;
+          uniform vec3 uMidColor;
+          uniform vec3 uOuterColor;
           varying vec2 vUv;
           ${GLSL_FBM}
           void main() {
@@ -490,76 +563,279 @@ export function createWelcomeAndFlightScene(opts: {
             vec2 p = (vUv - vec2(0.5)) * 2.0;
             float r = length(p);
             if (r > 1.0) discard;
-            float n1 = fbm(p * 2.6 + vec2(uTime * 0.08, -uTime * 0.06));
-            float n2 = fbm(p * 4.8 - vec2(uTime * 0.12, uTime * 0.09));
-            float gas = smoothstep(0.2, 0.92, n1 * 0.65 + n2 * 0.35);
-            float core = exp(-r * 7.8) * 1.45;
-            float innerGlow = exp(-r * 3.0) * (0.55 + 0.45 * gas);
-            float sw1 = exp(-pow((r - fract(uTime * 0.24) * 0.88) * 14.0, 2.0)) * smoothstep(0.1, 0.25, r);
-            float sw2 = exp(-pow((r - fract(uTime * 0.24 + 0.5) * 0.88) * 12.0, 2.0)) * smoothstep(0.1, 0.25, r);
-            float rings = (sw1 * 0.72 + sw2 * 0.55) * (0.65 + 0.35 * n2);
-            float edgeFade = smoothstep(1.0, 0.42, r);
-            vec3 col = vec3(1.0, 0.92, 0.88) * core
-                     + mix(vec3(0.88, 0.12, 0.32), vec3(0.98, 0.44, 0.58), gas) * innerGlow * 0.9
-                     + mix(vec3(0.98, 0.56, 0.22), vec3(0.98, 0.44, 0.58), n1) * rings;
-            gl_FragColor = vec4(col, clamp((core + innerGlow * 0.75 + rings * 0.8) * edgeFade * uOpacity, 0.0, 1.0));
+
+            float ang = atan(p.y, p.x);
+            float pulse = 0.94 + 0.06 * sin(uTime * 1.9);
+
+            // Radial explosive tendrils & gaseous ejecta turbulence
+            float nBlast = fbm(vec2(cos(ang) * 2.8 + sin(ang) * 1.3, r * 5.2 - uTime * 0.22));
+            float nSwirl = fbm(p * 3.6 + vec2(uTime * 0.07, -uTime * 0.06));
+            float blastRays = pow(clamp(nBlast * 0.72 + nSwirl * 0.36, 0.0, 1.0), 1.65) * exp(-r * 2.3);
+
+            // Sharp 8-ray multi-length starburst diffraction spikes
+            float hvSpike = exp(-abs(p.y) * 62.0) * exp(-abs(p.x) * 1.9)
+                          + exp(-abs(p.x) * 62.0) * exp(-abs(p.y) * 1.9);
+            vec2 dp = vec2(p.x + p.y, p.x - p.y) * 0.7071;
+            float diagSpike = (exp(-abs(dp.y) * 72.0) * exp(-abs(dp.x) * 3.1)
+                             + exp(-abs(dp.x) * 72.0) * exp(-abs(dp.y) * 3.1)) * 0.65;
+            float subRays = pow(max(0.0, cos(ang * 4.0 + nSwirl * 0.85)), 16.0) * exp(-r * 2.75) * 0.65;
+            float starburst = (hvSpike * 1.25 + diagSpike + subRays) * pulse;
+
+            // Radiant nucleus & expanding coronal cloud
+            float nucleus = exp(-r * 13.0) * 2.0 * pulse + exp(-r * 5.2) * 0.9;
+            float corona = exp(-r * 2.95) * (0.42 + 0.58 * nSwirl);
+            float edgeFade = smoothstep(1.0, 0.26, r);
+
+            vec3 col = uCoreColor * (nucleus + starburst * 0.9)
+                     + uInnerColor * (corona * 0.85 + starburst * 0.45)
+                     + mix(uMidColor, uOuterColor, smoothstep(0.18, 0.78, r)) * (blastRays * 1.35 + corona * 0.45);
+
+            float alpha = clamp((nucleus + starburst * 0.95 + blastRays * 0.9 + corona * 0.55) * edgeFade * uOpacity, 0.0, 1.0);
+            gl_FragColor = vec4(col, alpha);
           }
         `,
       })
     );
-    group.add(new THREE.Mesh(track(new THREE.PlaneGeometry(11.5, 11.5)), mat));
+    const billboardPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(18.5, 18.5)), coreMat);
+    group.add(billboardPlane);
 
-    const emberN = isMobile ? 60 : 120;
+    // Layer B: Two Orthogonal Tilted 3D Expanding Wispy Shockwave Shells
+    const shellGroup = new THREE.Group();
+    group.add(shellGroup);
+
+    const makeShockShell = (
+      tiltX: number,
+      tiltY: number,
+      tiltZ: number,
+      phaseOffset: number,
+      shellSize: number
+    ) => {
+      const uniforms = {
+        uTime: { value: 0 },
+        uOpacity: { value: 1 },
+        uPhase: { value: phaseOffset },
+        uShockColor: { value: cShock },
+        uOuterColor: { value: cOuter },
+      };
+      const mat = track(
+        new THREE.ShaderMaterial({
+          uniforms,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            uniform float uTime;
+            uniform float uOpacity;
+            uniform float uPhase;
+            uniform vec3 uShockColor;
+            uniform vec3 uOuterColor;
+            varying vec2 vUv;
+            ${GLSL_FBM}
+            void main() {
+              if (uOpacity <= 0.005) discard;
+              vec2 p = (vUv - vec2(0.5)) * 2.0;
+              float r = length(p);
+              if (r > 1.0) discard;
+
+              float ang = atan(p.y, p.x);
+              float turb = fbm(p * 3.8 + vec2(cos(ang) * 1.4, sin(ang) * 1.4) + uPhase * 3.1);
+              float ridge = pow(clamp(1.0 - abs(turb * 2.0 - 1.0), 0.0, 1.0), 2.4);
+
+              float waveA = fract(uTime * 0.14 + uPhase);
+              float waveB = fract(uTime * 0.14 + uPhase + 0.5);
+              float rA = 0.16 + waveA * 0.72 + (turb - 0.5) * 0.12;
+              float rB = 0.16 + waveB * 0.72 + (turb - 0.5) * 0.12;
+
+              float ringA = exp(-pow((r - rA) * 14.0, 2.0)) * (1.0 - waveA * 0.65);
+              float ringB = exp(-pow((r - rB) * 13.0, 2.0)) * (1.0 - waveB * 0.65);
+
+              // Shredded wispy outer rim so it never reads as a solid hard circle
+              float angularClump = smoothstep(0.22, 0.85, fbm(vec2(cos(ang) * 2.5, sin(ang) * 2.5 + uTime * 0.06)));
+              float wisp = (ringA + ringB) * (0.45 + 0.85 * ridge) * (0.45 + 0.65 * angularClump);
+              float edgeFade = smoothstep(0.08, 0.24, r) * smoothstep(1.0, 0.62, r);
+
+              vec3 col = mix(uShockColor, uOuterColor, smoothstep(0.25, 0.88, r));
+              gl_FragColor = vec4(col * (0.85 + 0.65 * ridge), clamp(wisp * edgeFade * uOpacity, 0.0, 1.0));
+            }
+          `,
+        })
+      );
+      const mesh = new THREE.Mesh(track(new THREE.PlaneGeometry(shellSize, shellSize)), mat);
+      mesh.rotation.set(tiltX, tiltY, tiltZ);
+      shellGroup.add(mesh);
+      return uniforms;
+    };
+
+    const shellUniforms1 = makeShockShell(1.04, -0.42, 0.34, 0.0, 16.5);
+    const shellUniforms2 = makeShockShell(-0.76, 0.62, -0.38, 0.28, 15.2);
+
+    // Layer C: 3D Radiant Core Sphere & Volumetric Multi-Ray Starburst Spikes
+    const coreSphereMat = track(
+      new THREE.MeshBasicMaterial({
+        color: cCore,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    const coreSphere = new THREE.Mesh(track(new THREE.SphereGeometry(0.32, 20, 20)), coreSphereMat);
+    group.add(coreSphere);
+
+    const rayCount = isMobile ? 22 : 44;
+    const rayGeo = track(new THREE.BufferGeometry());
+    const rayPos = new Float32Array(rayCount * 2 * 3);
+    const rayCol = new Float32Array(rayCount * 2 * 3);
+    for (let i = 0; i < rayCount; i++) {
+      let dx: number;
+      let dy: number;
+      let dz: number;
+      let len: number;
+      if (i < 6) {
+        // Long cardinal & diagonal 3D diffraction beams
+        const axis = i % 3;
+        const sign = i < 3 ? 1 : -1;
+        dx = axis === 0 ? sign : (Math.random() - 0.5) * 0.14;
+        dy = axis === 1 ? sign : (Math.random() - 0.5) * 0.14;
+        dz = axis === 2 ? sign : (Math.random() - 0.5) * 0.14;
+        const mag = Math.hypot(dx, dy, dz) || 1;
+        dx /= mag;
+        dy /= mag;
+        dz /= mag;
+        len = 4.6 + Math.random() * 2.2;
+      } else {
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        dx = Math.sin(phi) * Math.cos(theta);
+        dy = Math.sin(phi) * Math.sin(theta);
+        dz = Math.cos(phi);
+        len = 2.0 + Math.pow(Math.random(), 0.7) * 4.0;
+      }
+
+      rayPos[i * 6] = dx * 0.12;
+      rayPos[i * 6 + 1] = dy * 0.12;
+      rayPos[i * 6 + 2] = dz * 0.12;
+      rayPos[i * 6 + 3] = dx * len;
+      rayPos[i * 6 + 4] = dy * len;
+      rayPos[i * 6 + 5] = dz * len;
+
+      rayCol[i * 6] = cCore.r;
+      rayCol[i * 6 + 1] = cCore.g;
+      rayCol[i * 6 + 2] = cCore.b;
+      rayCol[i * 6 + 3] = cOuter.r * 0.08;
+      rayCol[i * 6 + 4] = cOuter.g * 0.08;
+      rayCol[i * 6 + 5] = cOuter.b * 0.08;
+    }
+    rayGeo.setAttribute('position', new THREE.BufferAttribute(rayPos, 3));
+    rayGeo.setAttribute('color', new THREE.BufferAttribute(rayCol, 3));
+    const rayMat = track(
+      new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    const rayLines = new THREE.LineSegments(rayGeo, rayMat);
+    group.add(rayLines);
+
+    // Layer D: Outward-Scattered 3D Stardust & Shrapnel Halo
+    const emberN = isMobile ? 130 : 280;
     const eGeo = track(new THREE.BufferGeometry());
     const ePos = new Float32Array(emberN * 3);
     const eCol = new Float32Array(emberN * 3);
     const eDirs = new Float32Array(emberN * 3);
     const eRadii = new Float32Array(emberN);
-    const ePal = [
-      new THREE.Color('#fff1f2'),
-      new THREE.Color('#fb7185'),
-      new THREE.Color('#e11d48'),
-      new THREE.Color('#fb923c'),
-    ];
+    const eSpeeds = new Float32Array(emberN);
+    const ePal = palette.particleHexes.map((hex) => new THREE.Color(hex));
+
     for (let i = 0; i < emberN; i++) {
       const a = Math.random() * Math.PI * 2;
-      const zt = (Math.random() - 0.5) * 0.6;
-      const len = Math.sqrt(1 - zt * zt);
-      const dx = Math.cos(a) * len;
-      const dy = Math.sin(a) * len;
-      const r = 0.35 + Math.random() * 4.8;
+      const zt = (Math.random() - 0.5) * 1.15;
+      const clampedZ = Math.max(-0.92, Math.min(0.92, zt));
+      const xyLen = Math.sqrt(1 - clampedZ * clampedZ);
+      const dx = Math.cos(a) * xyLen;
+      const dy = Math.sin(a) * xyLen;
+      const r = 0.45 + Math.pow(Math.random(), 0.75) * 7.2;
       eDirs[i * 3] = dx;
       eDirs[i * 3 + 1] = dy;
-      eDirs[i * 3 + 2] = zt;
+      eDirs[i * 3 + 2] = clampedZ;
       eRadii[i] = r;
+      eSpeeds[i] = 0.65 + Math.random() * 1.25;
       ePos[i * 3] = dx * r;
       ePos[i * 3 + 1] = dy * r;
-      ePos[i * 3 + 2] = zt * r;
+      ePos[i * 3 + 2] = clampedZ * r;
       const c = ePal[i % ePal.length];
-      eCol[i * 3] = c.r;
-      eCol[i * 3 + 1] = c.g;
-      eCol[i * 3 + 2] = c.b;
+      const bright = 0.6 + Math.random() * 0.4;
+      eCol[i * 3] = c.r * bright;
+      eCol[i * 3 + 1] = c.g * bright;
+      eCol[i * 3 + 2] = c.b * bright;
     }
     eGeo.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
     eGeo.setAttribute('color', new THREE.BufferAttribute(eCol, 3));
     const eMat = track(
       new THREE.PointsMaterial({
-        size: 0.16,
-        map: softDotTex,
+        size: 0.34,
+        map: starGlintTex,
         vertexColors: true,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.92,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
     );
     group.add(new THREE.Points(eGeo, eMat));
     spaceGroup.add(group);
-    return { group, uniforms, eGeo, eMat, eDirs, eRadii, emberN };
+
+    return {
+      group,
+      billboardPlane,
+      shellGroup,
+      rayLines,
+      coreSphere,
+      coreSphereMat,
+      rayMat,
+      coreUniforms,
+      shellUniforms1,
+      shellUniforms2,
+      eGeo,
+      eMat,
+      eDirs,
+      eRadii,
+      eSpeeds,
+      emberN,
+      rotDir: palette.rotDir,
+    };
   };
 
-  const heroSnLeft = createHeroSupernova(-12.2, 0.2, -17, 1.05);
-  const heroSnRight = createHeroSupernova(12.2, 0.2, -17, 1.0);
+  const heroSnLeft = createHeroSupernova(-11.4, -0.25, -16.5, 1.24, {
+    coreHex: '#fff5fb',
+    innerHex: '#ff4da6',
+    midHex: '#e11d74',
+    outerHex: '#9333ea',
+    shockHex: '#f472b6',
+    particleHexes: ['#fff5fb', '#f472b6', '#ec4899', '#d946ef', '#c084fc'],
+    rotDir: 1,
+  });
+
+  const heroSnRight = createHeroSupernova(11.4, -0.25, -16.5, 1.2, {
+    coreHex: '#fffbeb',
+    innerHex: '#fb923c',
+    midHex: '#ef4444',
+    outerHex: '#b91c1c',
+    shockHex: '#fbbf24',
+    particleHexes: ['#fffbeb', '#fde047', '#fb923c', '#f97316', '#ef4444'],
+    rotDir: -1,
+  });
 
   // Bottom-Left: Golden-Amber Tilted 3D Spiral Galaxy
   const heroGoldGalaxy = createHeroSpiralGalaxy({
@@ -1887,13 +2163,25 @@ export function createWelcomeAndFlightScene(opts: {
       [heroSnLeft, heroSnRight].forEach((sn, idx) => {
         sn.group.visible = heroVisible;
         if (!heroVisible) return;
-        sn.uniforms.uTime.value = elapsed + idx * 1.7;
-        sn.uniforms.uOpacity.value = 0.88 * backdropFade;
-        sn.eMat.opacity = 0.85 * backdropFade;
+        const localT = elapsed + idx * 1.9;
+        sn.coreUniforms.uTime.value = localT;
+        sn.coreUniforms.uOpacity.value = 0.96 * backdropFade;
+        sn.shellUniforms1.uTime.value = localT;
+        sn.shellUniforms1.uOpacity.value = 0.86 * backdropFade;
+        sn.shellUniforms2.uTime.value = localT;
+        sn.shellUniforms2.uOpacity.value = 0.78 * backdropFade;
+        sn.coreSphereMat.opacity = 0.92 * backdropFade;
+        sn.coreSphere.scale.setScalar(1 + Math.sin(localT * 2.2) * 0.08);
+        sn.rayMat.opacity = 0.78 * backdropFade;
+        sn.rayLines.rotation.z += delta * 0.045 * sn.rotDir;
+        sn.rayLines.rotation.y += delta * 0.03 * sn.rotDir;
+        sn.shellGroup.rotation.z += delta * 0.055 * sn.rotDir;
+        sn.billboardPlane.quaternion.copy(camera.quaternion);
+        sn.eMat.opacity = 0.92 * backdropFade;
         const attr = sn.eGeo.getAttribute('position') as THREE.BufferAttribute;
         for (let i = 0; i < sn.emberN; i++) {
-          sn.eRadii[i] += delta * 1.15;
-          if (sn.eRadii[i] > 5.2) sn.eRadii[i] = 0.35;
+          sn.eRadii[i] += delta * 1.1 * sn.eSpeeds[i];
+          if (sn.eRadii[i] > 7.8) sn.eRadii[i] = 0.45;
           const r = sn.eRadii[i];
           attr.setXYZ(i, sn.eDirs[i * 3] * r, sn.eDirs[i * 3 + 1] * r, sn.eDirs[i * 3 + 2] * r);
         }
@@ -1907,7 +2195,7 @@ export function createWelcomeAndFlightScene(opts: {
 
       heroRightBlueNebula.visible = heroVisible;
       heroRightBlueUniforms.uTime.value = elapsed;
-      heroRightBlueUniforms.uOpacity.value = 0.62 * backdropFade;
+      heroRightBlueUniforms.uOpacity.value = 0.42 * backdropFade;
 
       heroBlueGalaxy.group.visible = heroVisible;
       heroBlueGalaxy.ptsMat.opacity = 0.9 * backdropFade;
