@@ -15,12 +15,53 @@ function createGlowTexture(stops: [number, string][], size = 128): THREE.CanvasT
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const half = size / 2;
-  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-  stops.forEach(([offset, color]) => grad.addColorStop(offset, color));
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const half = size / 2;
+    const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+    stops.forEach(([offset, color]) => grad.addColorStop(offset, color));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createProceduralNebulaTexture(
+  coreRgba: string,
+  midRgba: string,
+  outerRgba: string,
+  size = 256
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = size / 2;
+    const cy = size / 2;
+    const base = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 0.48);
+    base.addColorStop(0, coreRgba);
+    base.addColorStop(0.35, midRgba);
+    base.addColorStop(0.7, outerRgba);
+    base.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, size, size);
+
+    for (let i = 0; i < 18; i++) {
+      const ang = (i / 18) * Math.PI * 2 + i * 0.37;
+      const dist = (0.1 + (i % 5) * 0.055) * size;
+      const px = cx + Math.cos(ang) * dist;
+      const py = cy + Math.sin(ang) * dist * 0.85;
+      const r = size * (0.14 + (i % 3) * 0.06);
+      const puff = ctx.createRadialGradient(px, py, 0, px, py, r);
+      puff.addColorStop(0, i % 2 === 0 ? midRgba : coreRgba);
+      puff.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = puff;
+      ctx.fillRect(0, 0, size, size);
+    }
+  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
   return tex;
@@ -54,7 +95,7 @@ function createShadedPlanet(radius: number, baseHex: string, rimHex: string): TH
         vec3 lightDir = normalize(vec3(-0.75, 0.45, 0.55));
         float diff = max(dot(vNormal, lightDir), 0.0);
         float bands = 0.86 + 0.14 * sin(vPos.y * 26.0 + vPos.x * 5.0);
-        float fresnel = pow(1.0 - max(dot(vNormal, vViewDir), 0.0), 3.0);
+        float fresnel = pow(max(1.0 - max(dot(vNormal, vViewDir), 0.0), 0.0), 3.0);
         vec3 col = uBaseColor * bands * (diff * 0.92 + 0.06) + uRimColor * fresnel * (diff * 0.75 + 0.35);
         gl_FragColor = vec4(col, 1.0);
       }
@@ -62,6 +103,41 @@ function createShadedPlanet(radius: number, baseHex: string, rimHex: string): TH
   });
   return new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 32), mat);
 }
+
+function gaussianRandom(): number {
+  const u1 = Math.max(1e-6, Math.random());
+  const u2 = Math.random();
+  return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+}
+
+const GLSL_FBM = `
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+    for (int i = 0; i < 5; i++) {
+      v += a * noise2(p);
+      p = rot * p * 2.04;
+      a *= 0.5;
+    }
+    return v;
+  }
+`;
 
 export default function HolographicBrain({
   isDarkMode = true,
@@ -74,6 +150,8 @@ export default function HolographicBrain({
   const darkModeRef = useRef<boolean>(isDarkMode);
   const propProgressRef = useRef<number>(scrollProgress);
   const propVelocityRef = useRef<number>(scrollVelocity);
+  const externalProgressRef = useRef<React.MutableRefObject<number> | undefined>(scrollProgressRef);
+  const externalVelocityRef = useRef<React.MutableRefObject<number> | undefined>(scrollVelocityRef);
 
   useEffect(() => {
     darkModeRef.current = isDarkMode;
@@ -88,20 +166,34 @@ export default function HolographicBrain({
   }, [scrollVelocity]);
 
   useEffect(() => {
+    externalProgressRef.current = scrollProgressRef;
+  }, [scrollProgressRef]);
+
+  useEffect(() => {
+    externalVelocityRef.current = scrollVelocityRef;
+  }, [scrollVelocityRef]);
+
+  useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 180);
-    camera.position.set(0, 0, 4.5);
-    camera.rotation.order = 'YXZ';
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      return;
+    }
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(pixelRatio);
     renderer.toneMapping = THREE.NoToneMapping;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -109,124 +201,123 @@ export default function HolographicBrain({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 220);
+    camera.position.set(0, 0, 4.5);
+    camera.rotation.order = 'YXZ';
+
+    const disposables: Array<{ dispose: () => void }> = [];
+    const track = <T extends { dispose: () => void }>(item: T): T => {
+      disposables.push(item);
+      return item;
+    };
+
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
     scene.add(ambientLight);
-
     const coreLight = new THREE.PointLight(0xff9500, 3.2, 16);
     scene.add(coreLight);
-
     const rimLight1 = new THREE.DirectionalLight(0x00f0ff, 2.0);
     rimLight1.position.set(5, 4, 6);
     scene.add(rimLight1);
 
-    const softDotTex = createGlowTexture([
-      [0, 'rgba(255, 255, 255, 1.0)'],
-      [0.3, 'rgba(255, 255, 255, 0.85)'],
-      [0.65, 'rgba(255, 255, 255, 0.22)'],
-      [1, 'rgba(255, 255, 255, 0.0)'],
-    ]);
+    const softDotTex = track(
+      createGlowTexture([
+        [0, 'rgba(255, 255, 255, 1.0)'],
+        [0.28, 'rgba(255, 255, 255, 0.85)'],
+        [0.62, 'rgba(255, 255, 255, 0.22)'],
+        [1, 'rgba(255, 255, 255, 0.0)'],
+      ])
+    );
 
     // =========================================================================
-    // 1. PERIPHERAL DEEP-SPACE UNIVERSE (DARK MODE ONLY, 100% TOUCH-IMMUNE)
+    // 1. PERIPHERAL DEEP-SPACE UNIVERSE (0% DARK MODE BACKDROP, PROCEDURAL)
     // =========================================================================
     const spaceGroup = new THREE.Group();
     scene.add(spaceGroup);
 
-    const textureLoader = new THREE.TextureLoader();
-    // Pure white center -> pure black edge alphaMap
-    const radialAlphaCanvas = document.createElement('canvas');
-    radialAlphaCanvas.width = 256;
-    radialAlphaCanvas.height = 256;
-    const alphaCtx = radialAlphaCanvas.getContext('2d')!;
-    const alphaGrad = alphaCtx.createRadialGradient(128, 128, 0, 128, 128, 128);
-    alphaGrad.addColorStop(0, '#ffffff');
-    alphaGrad.addColorStop(0.45, '#d4d4d4');
-    alphaGrad.addColorStop(0.75, '#4a4a4a');
-    alphaGrad.addColorStop(1, '#000000');
-    alphaCtx.fillStyle = alphaGrad;
-    alphaCtx.fillRect(0, 0, 256, 256);
-    const spaceAlphaMap = new THREE.CanvasTexture(radialAlphaCanvas);
-    spaceAlphaMap.needsUpdate = true;
-
-    const createSpaceObject = (options: {
-      url: string;
-      w: number;
-      h: number;
-      x: number;
-      y: number;
-      z: number;
-      opacity: number;
-      tiltX?: number;
-      tiltY?: number;
-      tiltZ?: number;
-      accretionDustCount?: number;
-    }) => {
-      const group = new THREE.Group();
-      group.position.set(options.x, options.y, options.z);
-      group.rotation.set(options.tiltX || 0, options.tiltY || 0, options.tiltZ || 0);
-
-      const tex = textureLoader.load(options.url);
-      tex.colorSpace = THREE.SRGBColorSpace;
-
-      const mat = new THREE.MeshBasicMaterial({
-        map: tex,
-        alphaMap: spaceAlphaMap,
-        transparent: true,
-        opacity: options.opacity,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-      });
-
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(options.w, options.h), mat);
-      group.add(plane);
-
-      let dustRing: THREE.Points | null = null;
-      if (options.accretionDustCount && options.accretionDustCount > 0) {
-        const dustCount = options.accretionDustCount;
-        const dustGeo = new THREE.BufferGeometry();
-        const dustPos = new Float32Array(dustCount * 3);
-        const dustCol = new Float32Array(dustCount * 3);
-        const c1 = new THREE.Color('#fde68a');
-        const c2 = new THREE.Color('#f59e0b');
-        const minR = options.w * 0.16;
-        const maxR = options.w * 0.42;
-
-        for (let i = 0; i < dustCount; i++) {
-          const ang = Math.random() * Math.PI * 2;
-          const r = minR + Math.random() * (maxR - minR);
-          dustPos[i * 3] = Math.cos(ang) * r;
-          dustPos[i * 3 + 1] = Math.sin(ang) * r * 0.36;
-          dustPos[i * 3 + 2] = (Math.random() - 0.5) * 0.4;
-
-          const mixed = c1.clone().lerp(c2, Math.random());
-          dustCol[i * 3] = mixed.r;
-          dustCol[i * 3 + 1] = mixed.g;
-          dustCol[i * 3 + 2] = mixed.b;
-        }
-        dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-        dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
-
-        dustRing = new THREE.Points(
-          dustGeo,
-          new THREE.PointsMaterial({
-            size: 0.14,
-            map: softDotTex,
-            vertexColors: true,
-            transparent: true,
-            opacity: 0.92,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-          })
-        );
-        group.add(dustRing);
-      }
-
-      spaceGroup.add(group);
-      return { group, plane, dustRing };
+    const createBackdropNebula = (
+      core: string,
+      mid: string,
+      outer: string,
+      w: number,
+      h: number,
+      x: number,
+      y: number,
+      z: number,
+      opacity: number,
+      rotZ: number
+    ) => {
+      const tex = track(createProceduralNebulaTexture(core, mid, outer, 256));
+      const mat = track(
+        new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        })
+      );
+      const geo = track(new THREE.PlaneGeometry(w, h));
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.z = rotZ;
+      spaceGroup.add(mesh);
+      return { mesh, mat };
     };
 
-    // Infinite Starfield Groups (two leapfrogging 60-unit chunks attached to camera Z)
+    const bgNebulaLeft = createBackdropNebula(
+      'rgba(244, 114, 182, 0.72)',
+      'rgba(139, 92, 246, 0.42)',
+      'rgba(59, 130, 246, 0.14)',
+      22,
+      16,
+      -15.5,
+      1.5,
+      -22,
+      0.58,
+      0.18
+    );
+
+    const bgNebulaRight = createBackdropNebula(
+      'rgba(56, 189, 248, 0.7)',
+      'rgba(67, 56, 202, 0.44)',
+      'rgba(15, 23, 42, 0.12)',
+      22,
+      24,
+      15.5,
+      0.5,
+      -22,
+      0.65,
+      -0.28
+    );
+
+    const bgNebulaCornerGold = createBackdropNebula(
+      'rgba(253, 224, 71, 0.65)',
+      'rgba(245, 158, 11, 0.36)',
+      'rgba(236, 72, 153, 0.12)',
+      12,
+      12,
+      -12.5,
+      -5.6,
+      -18,
+      0.55,
+      0.3
+    );
+
+    const planetBlue = createShadedPlanet(0.46, '#475569', '#7dd3fc');
+    track(planetBlue.geometry);
+    track(planetBlue.material as THREE.Material);
+    planetBlue.position.set(9.8, 0.8, -13);
+    spaceGroup.add(planetBlue);
+
+    const planetAmber = createShadedPlanet(0.28, '#b45309', '#fde68a');
+    track(planetAmber.geometry);
+    track(planetAmber.material as THREE.Material);
+    planetAmber.position.set(7.8, 4.2, -15);
+    spaceGroup.add(planetAmber);
+
+    // Infinite leapfrogging starfield chunks attached to camera.position.z
     const palette = [
       new THREE.Color('#ffffff'),
       new THREE.Color('#bae6fd'),
@@ -234,256 +325,359 @@ export default function HolographicBrain({
       new THREE.Color('#f9a8d4'),
       new THREE.Color('#c4b5fd'),
     ];
-
     const starChunkSpan = 60;
     const createStarChunk = (countFine: number, countBright: number) => {
       const chunk = new THREE.Group();
       const buildLayer = (count: number, size: number, minBrightness: number) => {
-        const geo = new THREE.BufferGeometry();
+        const geo = track(new THREE.BufferGeometry());
         const pos = new Float32Array(count * 3);
         const col = new Float32Array(count * 3);
-
         for (let i = 0; i < count; i++) {
-          pos[i * 3] = (Math.random() - 0.5) * 68;
-          pos[i * 3 + 1] = (Math.random() - 0.5) * 42;
+          pos[i * 3] = (Math.random() - 0.5) * 72;
+          pos[i * 3 + 1] = (Math.random() - 0.5) * 44;
           pos[i * 3 + 2] = -Math.random() * starChunkSpan;
-
           const c = palette[Math.floor(Math.random() * palette.length)];
-          const brightness = minBrightness + Math.random() * (1 - minBrightness);
-          col[i * 3] = c.r * brightness;
-          col[i * 3 + 1] = c.g * brightness;
-          col[i * 3 + 2] = c.b * brightness;
+          const b = minBrightness + Math.random() * (1 - minBrightness);
+          col[i * 3] = c.r * b;
+          col[i * 3 + 1] = c.g * b;
+          col[i * 3 + 2] = c.b * b;
         }
         geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
         geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-
-        return new THREE.Points(
-          geo,
+        const mat = track(
           new THREE.PointsMaterial({
             size,
             map: softDotTex,
             vertexColors: true,
             transparent: true,
-            opacity: 0.98,
+            opacity: 0.96,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
           })
         );
+        return new THREE.Points(geo, mat);
       };
-
       const fine = buildLayer(countFine, 0.16, 0.45);
       const bright = buildLayer(countBright, 0.28, 0.7);
-      chunk.add(fine);
-      chunk.add(bright);
+      chunk.add(fine, bright);
       spaceGroup.add(chunk);
       return { chunk, fine, bright };
     };
-
     const starChunkA = createStarChunk(1800, 700);
     const starChunkB = createStarChunk(1800, 700);
 
-    // Top-Left (z = -18): Large Crisp Black Hole + 300 Golden Accretion-Disk Particles
-    const blackHoleObj = createSpaceObject({
-      url: '/space/blackhole.jpg',
-      w: 13,
-      h: 13,
-      x: -13.5,
-      y: 6.2,
-      z: -18,
-      opacity: 0.96,
-      tiltZ: -0.22,
-      accretionDustCount: 300,
-    });
-    const blackHoleBaseY = blackHoleObj.group.position.y;
-
-    // Mid-Left (z = -24): Wide Atmospheric Pink Nebula
-    const nebulaPinkObj = createSpaceObject({
-      url: '/space/nebula-pink.jpg',
-      w: 22,
-      h: 16,
-      x: -16.5,
-      y: 0.2,
-      z: -24,
-      opacity: 0.72,
-      tiltZ: 0.12,
-    });
-
-    // Bottom-Left (z = -17): Large 3D-Tilted Golden Spiral Galaxy
-    const galaxyGoldObj = createSpaceObject({
-      url: '/space/galaxy-gold.jpg',
-      w: 12,
-      h: 12,
-      x: -12.6,
-      y: -5.8,
-      z: -17,
-      opacity: 0.92,
-      tiltX: 0.65,
-      tiltY: 0.25,
-    });
-
-    // Far-Right (z = -22): Massive Angled Cosmic Blue Milky Way Band
-    const milkywayBlueObj = createSpaceObject({
-      url: '/space/milkyway-blue.jpg',
-      w: 22,
-      h: 24,
-      x: 16.5,
-      y: 0.4,
-      z: -22,
-      opacity: 0.88,
-      tiltZ: -0.28,
-    });
-
-    // Bottom-Right (z = -19): Medium-Large 3D-Tilted Purple Galaxy
-    const galaxyPurpleObj = createSpaceObject({
-      url: '/space/galaxy-purpul.jpg',
-      w: 9.5,
-      h: 9.5,
-      x: 12.6,
-      y: -5.4,
-      z: -19,
-      opacity: 0.9,
-      tiltX: 0.6,
-      tiltY: -0.3,
-    });
-
-    // Realistic Shaded 3D Planets (Right Side Corners)
-    const planetBlue = createShadedPlanet(0.46, '#475569', '#7dd3fc');
-    planetBlue.position.set(9.8, 0.8, -13);
-    spaceGroup.add(planetBlue);
-
-    const planetAmber = createShadedPlanet(0.28, '#b45309', '#fde68a');
-    planetAmber.position.set(7.8, 4.2, -15);
-    spaceGroup.add(planetAmber);
-
     // =========================================================================
-    // 1B. 4D SPACE FLIGHT GALAXIES (PART 1: 0% -> 50%) & WORMHOLE TUNNEL
+    // 1B. 4D SPACE FLIGHT STAGES (100% PROCEDURAL GLSL & 3D VOLUMETRIC PARTICLES)
     // =========================================================================
     const flightGroup = new THREE.Group();
     scene.add(flightGroup);
 
-    const createFlightGalaxy = (options: {
-      url: string;
-      size: number;
-      x: number;
-      y: number;
-      z: number;
-      tiltX: number;
-      tiltY: number;
-      tiltZ: number;
-      dustColor1: string;
-      dustColor2: string;
-    }) => {
-      const group = new THREE.Group();
-      group.position.set(options.x, options.y, options.z);
-      group.rotation.set(options.tiltX, options.tiltY, options.tiltZ);
+    // ─── OVERHAUL 1: TRUE 3D VOLUMETRIC LOGARITHMIC SPIRAL GALAXY (z = -17.5) ─
+    const spiralGalaxyGroup = new THREE.Group();
+    spiralGalaxyGroup.position.set(-0.6, 0.0, -17.5);
+    spiralGalaxyGroup.rotation.set(0.92, 0.22, 0.15);
+    flightGroup.add(spiralGalaxyGroup);
 
-      const tex = textureLoader.load(options.url);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshBasicMaterial({
-        map: tex,
-        alphaMap: spaceAlphaMap,
+    const galaxyStarCount = 22000;
+    const galGeo = track(new THREE.BufferGeometry());
+    const galPos = new Float32Array(galaxyStarCount * 3);
+    const galCol = new Float32Array(galaxyStarCount * 3);
+    const galSizes = new Float32Array(galaxyStarCount);
+    const galPhases = new Float32Array(galaxyStarCount);
+
+    const cGalCore = new THREE.Color('#fff9eb');
+    const cGalRose = new THREE.Color('#fb7185');
+    const cGalViolet = new THREE.Color('#a855f7');
+    const cGalSapphire = new THREE.Color('#38bdf8');
+    const cGalDeepBlue = new THREE.Color('#1d4ed8');
+    const tmpCol = new THREE.Color();
+
+    const galRadius = 12.5;
+    const galArms = 4;
+
+    for (let i = 0; i < galaxyStarCount; i++) {
+      const isDustHalo = i % 9 === 0;
+      const r = isDustHalo
+        ? 1.5 + Math.random() * (galRadius * 1.15)
+        : Math.pow(Math.random(), 1.45) * galRadius;
+
+      const armIndex = i % galArms;
+      const armOffset = (armIndex / galArms) * Math.PI * 2.0;
+      const logSpiral = Math.log(1.0 + r * 1.35) * 3.1;
+      const angularSpread = (0.14 + (r / galRadius) * 0.42) * gaussianRandom();
+      const angle = armOffset + logSpiral + angularSpread + (isDustHalo ? Math.random() * 1.8 : 0);
+
+      // Gaussian vertical bulge at the core tapering smoothly along the arms
+      const verticalSigma = 1.05 * Math.exp(-r * 0.34) + 0.14 + (isDustHalo ? 0.55 : 0.0);
+      const y = gaussianRandom() * verticalSigma;
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+
+      galPos[i * 3] = x;
+      galPos[i * 3 + 1] = y;
+      galPos[i * 3 + 2] = z;
+
+      const t = Math.min(1.0, r / galRadius);
+      if (t < 0.18) {
+        tmpCol.copy(cGalCore).lerp(cGalRose, t / 0.18);
+      } else if (t < 0.46) {
+        tmpCol.copy(cGalRose).lerp(cGalViolet, (t - 0.18) / 0.28);
+      } else if (t < 0.78) {
+        tmpCol.copy(cGalViolet).lerp(cGalSapphire, (t - 0.46) / 0.32);
+      } else {
+        tmpCol.copy(cGalSapphire).lerp(cGalDeepBlue, (t - 0.78) / 0.22);
+      }
+
+      const bright = isDustHalo ? 0.65 : 0.75 + Math.random() * 0.35;
+      galCol[i * 3] = tmpCol.r * bright;
+      galCol[i * 3 + 1] = tmpCol.g * bright;
+      galCol[i * 3 + 2] = tmpCol.b * bright;
+
+      galSizes[i] = t < 0.15 ? 0.22 + Math.random() * 0.16 : isDustHalo ? 0.24 + Math.random() * 0.18 : 0.09 + Math.random() * 0.14;
+      galPhases[i] = Math.random() * Math.PI * 2.0;
+    }
+
+    galGeo.setAttribute('position', new THREE.BufferAttribute(galPos, 3));
+    galGeo.setAttribute('color', new THREE.BufferAttribute(galCol, 3));
+    galGeo.setAttribute('aSize', new THREE.BufferAttribute(galSizes, 1));
+    galGeo.setAttribute('aPhase', new THREE.BufferAttribute(galPhases, 1));
+
+    const galUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uPixelRatio: { value: pixelRatio },
+    };
+    const galMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: galUniforms,
         transparent: true,
-        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        vertexShader: `
+          attribute float aSize;
+          attribute float aPhase;
+          attribute vec3 color;
+          varying vec3 vColor;
+          varying float vPhase;
+          uniform float uPixelRatio;
+          void main() {
+            vColor = color;
+            vPhase = aPhase;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            float dist = max(-mvPos.z, 0.45);
+            gl_PointSize = clamp(aSize * uPixelRatio * (300.0 / dist), 1.5, 42.0);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec3 vColor;
+          varying float vPhase;
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 uv = gl_PointCoord - vec2(0.5);
+            float d = length(uv) * 2.0;
+            if (d > 1.0) discard;
+            float glow = exp(-d * d * 4.5);
+            float shimmer = 0.85 + 0.15 * sin(uTime * 2.2 + vPhase);
+            gl_FragColor = vec4(vColor * shimmer, glow * uOpacity);
+          }
+        `,
+      })
+    );
+    const spiralGalaxyPoints = new THREE.Points(galGeo, galMat);
+    spiralGalaxyGroup.add(spiralGalaxyPoints);
+
+    // ─── OVERHAUL 2: STATIC FULL-SCREEN SHINING BLUE STAR CLUSTER (z = -44.5) ───
+    // Strictly ZERO rotation, wobble, or position drift!
+    const blueClusterGroup = new THREE.Group();
+    blueClusterGroup.position.set(0, 0, -44.5);
+    flightGroup.add(blueClusterGroup);
+
+    const blueNebulaUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    };
+    const blueNebulaMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: blueNebulaUniforms,
+        transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
-      });
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(options.size, options.size), mat);
-      group.add(plane);
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          ${GLSL_FBM}
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 p = (vUv - vec2(0.5)) * 2.0;
+            float r = length(p);
+            float n1 = fbm(p * 2.1 + vec2(0.4, -0.3));
+            float n2 = fbm(p * 4.2 - vec2(0.7, 0.5));
+            float cloud = smoothstep(0.24, 0.88, n1 * 0.65 + n2 * 0.35);
+            float edgeSoft = smoothstep(1.0, 0.62, r);
+            vec3 deepIndigo = vec3(0.08, 0.14, 0.48);
+            vec3 sapphire = vec3(0.14, 0.42, 0.96);
+            vec3 iceCyan = vec3(0.42, 0.82, 1.0);
+            vec3 col = mix(deepIndigo, sapphire, cloud) + iceCyan * pow(cloud, 2.2) * 0.65;
+            gl_FragColor = vec4(col, cloud * edgeSoft * uOpacity * 0.78);
+          }
+        `,
+      })
+    );
+    const blueNebulaBackdrop = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(36, 26)),
+      blueNebulaMat
+    );
+    blueNebulaBackdrop.position.set(0, 0, -4.0);
+    blueClusterGroup.add(blueNebulaBackdrop);
 
-      const dustCount = 320;
-      const dustGeo = new THREE.BufferGeometry();
-      const dustPos = new Float32Array(dustCount * 3);
-      const dustCol = new Float32Array(dustCount * 3);
-      const c1 = new THREE.Color(options.dustColor1);
-      const c2 = new THREE.Color(options.dustColor2);
-      const minR = options.size * 0.14;
-      const maxR = options.size * 0.48;
+    const clusterStarCount = 4600;
+    const clGeo = track(new THREE.BufferGeometry());
+    const clPos = new Float32Array(clusterStarCount * 3);
+    const clCol = new Float32Array(clusterStarCount * 3);
+    const clSizes = new Float32Array(clusterStarCount);
+    const clSpeeds = new Float32Array(clusterStarCount);
+    const clPhases = new Float32Array(clusterStarCount);
+    const clHero = new Float32Array(clusterStarCount);
 
-      for (let i = 0; i < dustCount; i++) {
-        const ang = Math.random() * Math.PI * 2;
-        const r = minR + Math.random() * (maxR - minR);
-        dustPos[i * 3] = Math.cos(ang) * r;
-        dustPos[i * 3 + 1] = Math.sin(ang) * r;
-        dustPos[i * 3 + 2] = (Math.random() - 0.5) * 0.7;
+    const blueStarPalette = [
+      new THREE.Color('#ffffff'),
+      new THREE.Color('#bae6fd'),
+      new THREE.Color('#60a5fa'),
+      new THREE.Color('#818cf8'),
+      new THREE.Color('#38bdf8'),
+    ];
 
-        const mixed = c1.clone().lerp(c2, Math.random());
-        dustCol[i * 3] = mixed.r;
-        dustCol[i * 3 + 1] = mixed.g;
-        dustCol[i * 3 + 2] = mixed.b;
-      }
-      dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-      dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
+    for (let i = 0; i < clusterStarCount; i++) {
+      const isHero = i % 28 === 0;
+      clPos[i * 3] = (Math.random() - 0.5) * 32.0;
+      clPos[i * 3 + 1] = (Math.random() - 0.5) * 21.0;
+      clPos[i * 3 + 2] = (Math.random() - 0.5) * 9.0;
 
-      const dustMat = new THREE.PointsMaterial({
-        size: 0.14,
-        map: softDotTex,
-        vertexColors: true,
+      const c = isHero
+        ? blueStarPalette[i % 2]
+        : blueStarPalette[Math.floor(Math.random() * blueStarPalette.length)];
+      clCol[i * 3] = c.r;
+      clCol[i * 3 + 1] = c.g;
+      clCol[i * 3 + 2] = c.b;
+
+      clSizes[i] = isHero ? 0.52 + Math.random() * 0.36 : 0.1 + Math.random() * 0.18;
+      clSpeeds[i] = 1.6 + Math.random() * 3.8;
+      clPhases[i] = Math.random() * Math.PI * 2.0;
+      clHero[i] = isHero ? 1.0 : 0.0;
+    }
+
+    clGeo.setAttribute('position', new THREE.BufferAttribute(clPos, 3));
+    clGeo.setAttribute('color', new THREE.BufferAttribute(clCol, 3));
+    clGeo.setAttribute('aSize', new THREE.BufferAttribute(clSizes, 1));
+    clGeo.setAttribute('aSpeed', new THREE.BufferAttribute(clSpeeds, 1));
+    clGeo.setAttribute('aPhase', new THREE.BufferAttribute(clPhases, 1));
+    clGeo.setAttribute('aIsHero', new THREE.BufferAttribute(clHero, 1));
+
+    const clUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uPixelRatio: { value: pixelRatio },
+    };
+    const clMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: clUniforms,
         transparent: true,
-        opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-      });
-      const dust = new THREE.Points(dustGeo, dustMat);
-      group.add(dust);
+        vertexShader: `
+          attribute float aSize;
+          attribute float aSpeed;
+          attribute float aPhase;
+          attribute float aIsHero;
+          attribute vec3 color;
+          varying vec3 vColor;
+          varying float vSpeed;
+          varying float vPhase;
+          varying float vIsHero;
+          uniform float uPixelRatio;
+          void main() {
+            vColor = color;
+            vSpeed = aSpeed;
+            vPhase = aPhase;
+            vIsHero = aIsHero;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            float dist = max(-mvPos.z, 0.5);
+            gl_PointSize = clamp(aSize * uPixelRatio * (340.0 / dist), 1.5, 58.0);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec3 vColor;
+          varying float vSpeed;
+          varying float vPhase;
+          varying float vIsHero;
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 uv = gl_PointCoord - vec2(0.5);
+            float d = length(uv) * 2.0;
+            if (d > 1.0) discard;
+            float twinkle = 0.58 + 0.42 * sin(uTime * vSpeed + vPhase);
+            float coreGlow = exp(-d * d * 5.2);
+            float flare = 0.0;
+            if (vIsHero > 0.5) {
+              float hSpike = exp(-abs(uv.y) * 26.0) * exp(-abs(uv.x) * 4.5);
+              float vSpike = exp(-abs(uv.x) * 26.0) * exp(-abs(uv.y) * 4.5);
+              flare = (hSpike + vSpike) * 0.85;
+            }
+            float intensity = (coreGlow + flare) * twinkle;
+            gl_FragColor = vec4(vColor * (0.9 + 0.35 * twinkle), intensity * uOpacity);
+          }
+        `,
+      })
+    );
+    const blueClusterPoints = new THREE.Points(clGeo, clMat);
+    blueClusterGroup.add(blueClusterPoints);
 
-      flightGroup.add(group);
-      return { group, plane, mat, dust, dustMat };
-    };
-
-    // Stage 2 (16% -> 34%): Golden Spiral Galaxy on the left at z = -18 (fixed in world space)
-    const flightGoldGalaxy = createFlightGalaxy({
-      url: '/space/galaxy-gold.jpg',
-      size: 7.8,
-      x: -5.2,
-      y: 0.2,
-      z: -18,
-      tiltX: 0.85,
-      tiltY: 0.28,
-      tiltZ: 0.2,
-      dustColor1: '#fef08a',
-      dustColor2: '#f59e0b',
-    });
-
-    // Stage 3 (34% -> 52%): Blue Spiral Galaxy on the right at z = -36 (fixed in world space)
-    const flightBlueGalaxy = createFlightGalaxy({
-      url: '/space/milkyway-blue.jpg',
-      size: 8.6,
-      x: 5.4,
-      y: -0.1,
-      z: -36,
-      tiltX: 0.82,
-      tiltY: -0.32,
-      tiltZ: -0.25,
-      dustColor1: '#bae6fd',
-      dustColor2: '#38bdf8',
-    });
-
-    // ─── Stage 4 (52% -> 68%): Volumetric 3D Supernova Remnant (z = -62) ─────
+    // ─── Stage 4 (52% -> 68%): Procedural 3D Supernova Remnant (z = -62) ──────
     const supernovaGroup = new THREE.Group();
     supernovaGroup.position.set(0, 0, -62);
     flightGroup.add(supernovaGroup);
 
-    const nebulaPinkTex = textureLoader.load('/space/nebula-pink.jpg');
-    nebulaPinkTex.colorSpace = THREE.SRGBColorSpace;
-
+    const snCloudTex = track(
+      createProceduralNebulaTexture(
+        'rgba(255, 235, 200, 0.92)',
+        'rgba(236, 72, 153, 0.65)',
+        'rgba(251, 146, 60, 0.25)',
+        256
+      )
+    );
     const snLayerConfigs = [
-      { color: '#ec4899', size: 15, rx: 0.35, ry: 0.2, rz: 0.1, z: 0, baseOpacity: 0.78 },
-      { color: '#fb923c', size: 13.5, rx: -0.42, ry: 0.48, rz: 0.7, z: -1.4, baseOpacity: 0.72 },
-      { color: '#fde047', size: 11, rx: 0.55, ry: -0.35, rz: 1.3, z: 1.2, baseOpacity: 0.65 },
+      { color: '#ec4899', size: 15, rx: 0.35, ry: 0.2, rz: 0.1, z: 0, baseOpacity: 0.72 },
+      { color: '#fb923c', size: 13.5, rx: -0.42, ry: 0.48, rz: 0.7, z: -1.4, baseOpacity: 0.68 },
+      { color: '#fde047', size: 11, rx: 0.55, ry: -0.35, rz: 1.3, z: 1.2, baseOpacity: 0.6 },
     ];
     const snLayers = snLayerConfigs.map((cfg) => {
-      const mat = new THREE.MeshBasicMaterial({
-        map: nebulaPinkTex,
-        alphaMap: spaceAlphaMap,
-        color: new THREE.Color(cfg.color),
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(cfg.size, cfg.size), mat);
+      const mat = track(
+        new THREE.MeshBasicMaterial({
+          map: snCloudTex,
+          color: new THREE.Color(cfg.color),
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        })
+      );
+      const mesh = new THREE.Mesh(track(new THREE.PlaneGeometry(cfg.size, cfg.size)), mat);
       mesh.rotation.set(cfg.rx, cfg.ry, cfg.rz);
       mesh.position.z = cfg.z;
       supernovaGroup.add(mesh);
@@ -494,50 +688,57 @@ export default function HolographicBrain({
       uTime: { value: 0 },
       uOpacity: { value: 0 },
     };
-    const shockwaveMat = new THREE.ShaderMaterial({
-      uniforms: shockwaveUniforms,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        void main() {
-          if (uOpacity <= 0.005) discard;
-          vec2 p = (vUv - 0.5) * 2.0;
-          float r = length(p);
-          if (r > 1.0) discard;
-          float wave1 = exp(-pow((r - fract(uTime * 0.35) * 0.92) * 14.0, 2.0));
-          float wave2 = exp(-pow((r - fract(uTime * 0.35 + 0.5) * 0.92) * 12.0, 2.0));
-          float coreGlow = exp(-r * 3.8) * 0.85;
-          float edgeFade = smoothstep(1.0, 0.72, r);
-          vec3 col = mix(vec3(1.0, 0.28, 0.65), vec3(1.0, 0.82, 0.3), wave1 + coreGlow)
-                   + vec3(1.0, 0.52, 0.15) * wave2;
-          float alpha = (wave1 * 0.9 + wave2 * 0.7 + coreGlow) * edgeFade * uOpacity;
-          gl_FragColor = vec4(col, alpha);
-        }
-      `,
-    });
-    const snShockwave = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), shockwaveMat);
+    const shockwaveMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: shockwaveUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          ${GLSL_FBM}
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 p = (vUv - vec2(0.5)) * 2.0;
+            float r = length(p);
+            if (r > 1.0) discard;
+            float n = fbm(p * 3.5 + vec2(uTime * 0.25, -uTime * 0.2));
+            float wave1 = exp(-pow((r - fract(uTime * 0.32) * 0.9) * 12.0, 2.0));
+            float wave2 = exp(-pow((r - fract(uTime * 0.32 + 0.5) * 0.9) * 10.0, 2.0));
+            float coreGlow = exp(-r * 3.6) * (0.75 + 0.35 * n);
+            float edgeFade = smoothstep(1.0, 0.7, r);
+            vec3 col = mix(vec3(1.0, 0.28, 0.65), vec3(1.0, 0.82, 0.3), wave1 + coreGlow)
+                     + vec3(1.0, 0.52, 0.15) * wave2;
+            float alpha = (wave1 * 0.85 + wave2 * 0.65 + coreGlow) * edgeFade * uOpacity;
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+      })
+    );
+    const snShockwave = new THREE.Mesh(track(new THREE.PlaneGeometry(18, 18)), shockwaveMat);
     supernovaGroup.add(snShockwave);
 
     const emberCount = 460;
-    const emberGeo = new THREE.BufferGeometry();
+    const emberGeo = track(new THREE.BufferGeometry());
     const emberPos = new Float32Array(emberCount * 3);
     const emberCol = new Float32Array(emberCount * 3);
     const emberDirs = new Float32Array(emberCount * 3);
     const emberRadii = new Float32Array(emberCount);
-    const emberPalette = [new THREE.Color('#ec4899'), new THREE.Color('#fb923c'), new THREE.Color('#fde047')];
-
+    const emberPalette = [
+      new THREE.Color('#ec4899'),
+      new THREE.Color('#fb923c'),
+      new THREE.Color('#fde047'),
+    ];
     for (let i = 0; i < emberCount; i++) {
       const phi = Math.acos(2 * Math.random() - 1);
       const theta = Math.random() * Math.PI * 2;
@@ -559,87 +760,157 @@ export default function HolographicBrain({
     }
     emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
     emberGeo.setAttribute('color', new THREE.BufferAttribute(emberCol, 3));
-    const emberMat = new THREE.PointsMaterial({
-      size: 0.22,
-      map: softDotTex,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    const emberMat = track(
+      new THREE.PointsMaterial({
+        size: 0.22,
+        map: softDotTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
     const snEmbers = new THREE.Points(emberGeo, emberMat);
     supernovaGroup.add(snEmbers);
 
-    // ─── Stage 5 (68% -> 82%): Spinning Devouring Black Hole (z = -84) ───────
+    // ─── OVERHAUL 3: CLEAN CINEMATIC GARGANTUA BLACK HOLE (z = -84) ───────────
     const devourBHGroup = new THREE.Group();
     devourBHGroup.position.set(0.4, 0.1, -84);
     flightGroup.add(devourBHGroup);
 
-    const blackHoleTex = textureLoader.load('/space/blackhole.jpg');
-    blackHoleTex.colorSpace = THREE.SRGBColorSpace;
-    const devourBHPlaneMat = new THREE.MeshBasicMaterial({
-      map: blackHoleTex,
-      alphaMap: spaceAlphaMap,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    const devourBHPlane = new THREE.Mesh(new THREE.PlaneGeometry(11, 11), devourBHPlaneMat);
-    devourBHGroup.add(devourBHPlane);
+    // 1. Pitch-black central Event Horizon sphere (#000000)
+    const eventHorizonMat = track(new THREE.MeshBasicMaterial({ color: 0x000000 }));
+    const eventHorizonSphere = new THREE.Mesh(
+      track(new THREE.SphereGeometry(1.75, 64, 64)),
+      eventHorizonMat
+    );
+    devourBHGroup.add(eventHorizonSphere);
 
+    // 2. Crisp white-hot photon ring + vertical gravitational lensing halo (billboarded)
+    const lensingHaloUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    };
+    const lensingHaloMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: lensingHaloUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          ${GLSL_FBM}
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 p = (vUv - vec2(0.5)) * 2.0;
+            float r = length(p);
+            if (r > 1.0) discard;
+
+            // Razor-sharp white-hot photon ring right outside the Event Horizon (r ~ 0.30)
+            float photonR = 0.305;
+            float photonRing = exp(-pow((r - photonR) * 58.0, 2.0)) * 1.65;
+
+            // Clean vertical gravitational lensing arches curving over and under the black sphere
+            float archMask = smoothstep(0.28, 0.34, r) * smoothstep(0.76, 0.38, r);
+            float verticalBias = 0.35 + 0.65 * pow(abs(p.y) / max(r, 0.001), 1.5);
+            float archNoise = 0.72 + 0.28 * fbm(vec2(atan(p.y, p.x) * 2.5, r * 6.0 - uTime * 0.45));
+            float lensingArch = exp(-pow((r - 0.38) * 11.0, 2.0)) * archMask * verticalBias * archNoise;
+
+            // Subtle outer amber/violet corona
+            float corona = exp(-max(r - 0.30, 0.0) * 6.5) * 0.28 * smoothstep(0.28, 0.32, r);
+            float outerFade = smoothstep(1.0, 0.7, r);
+
+            vec3 col = vec3(1.0, 0.98, 0.92) * photonRing
+                     + vec3(1.0, 0.76, 0.42) * lensingArch * 0.95
+                     + vec3(0.62, 0.36, 0.88) * corona;
+
+            // Ensure strictly dark inside event horizon
+            float innerCut = smoothstep(0.285, 0.302, r);
+            gl_FragColor = vec4(col * innerCut, clamp((photonRing + lensingArch + corona) * innerCut * outerFade * uOpacity, 0.0, 1.0));
+          }
+        `,
+      })
+    );
+    const lensingHaloPlane = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(11.8, 11.8)),
+      lensingHaloMat
+    );
+    devourBHGroup.add(lensingHaloPlane);
+
+    // 3. Wide, tilted volumetric accretion disk with anti-aliased multi-octave fBm plasma noise
     const accretionDiskUniforms = {
       uTime: { value: 0 },
       uOpacity: { value: 0 },
     };
-    const accretionDiskMat = new THREE.ShaderMaterial({
-      uniforms: accretionDiskUniforms,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      vertexShader: `
-        varying vec2 vUv;
-        varying vec3 vPos;
-        void main() {
-          vUv = uv;
-          vPos = position;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        varying vec3 vPos;
-        void main() {
-          if (uOpacity <= 0.005) discard;
-          float r = length(vPos.xy);
-          float normR = clamp((r - 1.6) / 5.6, 0.0, 1.0);
-          float angle = atan(vPos.y, vPos.x);
-          float keplerSpin = angle + uTime * (3.2 - normR * 1.8) + normR * 6.0;
-          float streaks = 0.55 + 0.45 * sin(keplerSpin * 6.0) * cos(normR * 18.0 - uTime * 3.0);
-          float radialFade = smoothstep(0.0, 0.14, normR) * smoothstep(1.0, 0.42, normR);
-          vec3 hotInner = vec3(1.0, 0.94, 0.78);
-          vec3 midGold = vec3(1.0, 0.58, 0.12);
-          vec3 outerViolet = vec3(0.65, 0.25, 0.95);
-          vec3 col = mix(hotInner, midGold, smoothstep(0.0, 0.45, normR));
-          col = mix(col, outerViolet, smoothstep(0.45, 1.0, normR));
-          gl_FragColor = vec4(col * streaks * 1.35, radialFade * streaks * uOpacity);
-        }
-      `,
-    });
+    const accretionDiskMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: accretionDiskUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec3 vPos;
+          void main() {
+            vPos = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec3 vPos;
+          ${GLSL_FBM}
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            float r = length(vPos.xy);
+            float normR = clamp((r - 2.05) / 7.45, 0.0, 1.0);
+
+            // Organic Keplerian swirl using rotated seamless polar vectors (zero moire lines)
+            float swirlAngle = atan(vPos.y, vPos.x) + uTime * (0.95 - normR * 0.55) + 1.8 / (normR + 0.28);
+            vec2 noiseCoord = vec2(cos(swirlAngle), sin(swirlAngle)) * (2.2 + normR * 3.8);
+            float plasma = fbm(noiseCoord + vec2(uTime * 0.14, -uTime * 0.1));
+            float detail = fbm(noiseCoord * 2.1 - vec2(uTime * 0.22, normR * 2.5));
+            float flow = smoothstep(0.18, 0.9, plasma * 0.68 + detail * 0.38);
+
+            float innerRim = exp(-normR * 16.0) * 1.45;
+            float radialMask = smoothstep(0.0, 0.08, normR) * smoothstep(1.0, 0.28, normR);
+
+            vec3 whiteGold = vec3(1.0, 0.96, 0.84);
+            vec3 roseAmber = vec3(0.98, 0.44, 0.28);
+            vec3 deepViolet = vec3(0.42, 0.16, 0.72);
+
+            vec3 col = mix(whiteGold, roseAmber, smoothstep(0.0, 0.42, normR));
+            col = mix(col, deepViolet, smoothstep(0.42, 0.95, normR));
+            col += whiteGold * innerRim * 0.65;
+
+            float alpha = clamp((flow * 0.95 + innerRim) * radialMask * uOpacity, 0.0, 1.0);
+            gl_FragColor = vec4(col * (0.85 + 0.5 * flow), alpha);
+          }
+        `,
+      })
+    );
     const accretionDiskMesh = new THREE.Mesh(
-      new THREE.RingGeometry(1.6, 7.2, 72, 4),
+      track(new THREE.RingGeometry(2.05, 9.5, 128, 8)),
       accretionDiskMat
     );
-    accretionDiskMesh.rotation.set(1.22, -0.2, 0.15);
+    accretionDiskMesh.rotation.set(1.26, -0.18, 0.12);
     devourBHGroup.add(accretionDiskMesh);
 
-    const vortexCount = 420;
-    const vortexGeo = new THREE.BufferGeometry();
+    // Subtle warm-gold infalling star dust vortex (no blurry cyan blobs)
+    const vortexCount = 340;
+    const vortexGeo = track(new THREE.BufferGeometry());
     const vortexPos = new Float32Array(vortexCount * 3);
     const vortexCol = new Float32Array(vortexCount * 3);
     const vortexAngles = new Float32Array(vortexCount);
@@ -648,32 +919,39 @@ export default function HolographicBrain({
 
     for (let i = 0; i < vortexCount; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const r = 0.9 + Math.random() * 6.6;
-      const zOff = (Math.random() - 0.5) * 1.2;
+      const r = 2.1 + Math.random() * 6.8;
+      const zOff = (Math.random() - 0.5) * 0.75;
       vortexAngles[i] = ang;
       vortexRadii[i] = r;
       vortexZOffsets[i] = zOff;
       vortexPos[i * 3] = Math.cos(ang) * r;
-      vortexPos[i * 3 + 1] = Math.sin(ang) * r * 0.45;
+      vortexPos[i * 3 + 1] = Math.sin(ang) * r * 0.32;
       vortexPos[i * 3 + 2] = zOff;
-      const c = i % 3 === 0 ? new THREE.Color('#fde68a') : i % 3 === 1 ? new THREE.Color('#fb923c') : new THREE.Color('#c084fc');
+      const c =
+        i % 3 === 0
+          ? new THREE.Color('#fffbeb')
+          : i % 3 === 1
+            ? new THREE.Color('#fb923c')
+            : new THREE.Color('#a855f7');
       vortexCol[i * 3] = c.r;
       vortexCol[i * 3 + 1] = c.g;
       vortexCol[i * 3 + 2] = c.b;
     }
     vortexGeo.setAttribute('position', new THREE.BufferAttribute(vortexPos, 3));
     vortexGeo.setAttribute('color', new THREE.BufferAttribute(vortexCol, 3));
-    const vortexMat = new THREE.PointsMaterial({
-      size: 0.18,
-      map: softDotTex,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    const vortexMat = track(
+      new THREE.PointsMaterial({
+        size: 0.13,
+        map: softDotTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
     const vortexPoints = new THREE.Points(vortexGeo, vortexMat);
-    vortexPoints.rotation.set(0.32, -0.18, 0.1);
+    vortexPoints.rotation.set(0.3, -0.18, 0.12);
     devourBHGroup.add(vortexPoints);
 
     // ─── Stage 6 (82% -> 91%): White Hole Burst (z = -98) ────────────────────
@@ -686,47 +964,49 @@ export default function HolographicBrain({
       uOpacity: { value: 0 },
       uBurst: { value: 0 },
     };
-    const whiteHoleMat = new THREE.ShaderMaterial({
-      uniforms: whiteHoleUniforms,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform float uOpacity;
-        uniform float uBurst;
-        varying vec2 vUv;
-        void main() {
-          if (uOpacity <= 0.005) discard;
-          vec2 p = (vUv - 0.5) * 2.0;
-          float r = length(p);
-          if (r > 1.0) discard;
-          float angle = atan(p.y, p.x);
-          float rays = 0.72 + 0.28 * sin(angle * 12.0 - uTime * 3.5) * cos(angle * 7.0 + uTime * 2.2);
-          float core = exp(-r * (5.2 - uBurst * 2.2));
-          float halo = exp(-r * 2.4) * rays;
-          float edgeFade = smoothstep(1.0, 0.55, r);
-          vec3 col = vec3(1.0, 0.99, 0.94) * core * (1.4 + uBurst * 0.9)
-                   + vec3(1.0, 0.88, 0.55) * halo * 0.85
-                   + vec3(0.45, 0.95, 1.0) * exp(-r * 3.2) * 0.35;
-          float alpha = clamp((core + halo * 0.8) * edgeFade * uOpacity, 0.0, 1.0);
-          gl_FragColor = vec4(col, alpha);
-        }
-      `,
-    });
-    const whiteHoleMesh = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), whiteHoleMat);
+    const whiteHoleMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: whiteHoleUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          uniform float uBurst;
+          varying vec2 vUv;
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 p = (vUv - vec2(0.5)) * 2.0;
+            float r = length(p);
+            if (r > 1.0) discard;
+            float angle = atan(p.y, p.x);
+            float rays = 0.72 + 0.28 * sin(angle * 12.0 - uTime * 3.5) * cos(angle * 7.0 + uTime * 2.2);
+            float core = exp(-r * (5.2 - uBurst * 2.2));
+            float halo = exp(-r * 2.4) * rays;
+            float edgeFade = smoothstep(1.0, 0.55, r);
+            vec3 col = vec3(1.0, 0.99, 0.94) * core * (1.4 + uBurst * 0.9)
+                     + vec3(1.0, 0.88, 0.55) * halo * 0.85
+                     + vec3(0.45, 0.95, 1.0) * exp(-r * 3.2) * 0.35;
+            float alpha = clamp((core + halo * 0.8) * edgeFade * uOpacity, 0.0, 1.0);
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+      })
+    );
+    const whiteHoleMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(18, 18)), whiteHoleMat);
     whiteHoleGroup.add(whiteHoleMesh);
 
     const whStreamCount = 420;
-    const whGeo = new THREE.BufferGeometry();
+    const whGeo = track(new THREE.BufferGeometry());
     const whPos = new Float32Array(whStreamCount * 3);
     const whCol = new Float32Array(whStreamCount * 3);
     const whDirs = new Float32Array(whStreamCount * 3);
@@ -745,281 +1025,544 @@ export default function HolographicBrain({
       whPos[i * 3] = dx * r;
       whPos[i * 3 + 1] = dy * r;
       whPos[i * 3 + 2] = dz * r;
-      const c = i % 3 === 0 ? new THREE.Color('#ffffff') : i % 3 === 1 ? new THREE.Color('#fde68a') : new THREE.Color('#67e8f9');
+      const c =
+        i % 3 === 0
+          ? new THREE.Color('#ffffff')
+          : i % 3 === 1
+            ? new THREE.Color('#fde68a')
+            : new THREE.Color('#67e8f9');
       whCol[i * 3] = c.r;
       whCol[i * 3 + 1] = c.g;
       whCol[i * 3 + 2] = c.b;
     }
     whGeo.setAttribute('position', new THREE.BufferAttribute(whPos, 3));
     whGeo.setAttribute('color', new THREE.BufferAttribute(whCol, 3));
-    const whStreamMat = new THREE.PointsMaterial({
-      size: 0.2,
-      map: softDotTex,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    const whStreamMat = track(
+      new THREE.PointsMaterial({
+        size: 0.2,
+        map: softDotTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
     const whStreamPoints = new THREE.Points(whGeo, whStreamMat);
     whiteHoleGroup.add(whStreamPoints);
 
-    // ─── Stage 7 (91% -> 100%): Vast 3D Cosmic Web Finale (z = -114..-126) ────
+    // ─── OVERHAUL 5: GRAND FINALE 3D COSMIC WEB (z = -114..-128) ─────────────
     const cosmicWebGroup = new THREE.Group();
-    cosmicWebGroup.position.set(0, 0.2, -118);
+    cosmicWebGroup.position.set(0, 0.35, -119);
     flightGroup.add(cosmicWebGroup);
 
-    const webNodeCount = 96;
+    // Atmospheric cosmic haze behind the Cosmic Web (with lower-center contrast balance for glass card)
+    const webHazeUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    };
+    const webHazeMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: webHazeUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          ${GLSL_FBM}
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 p = (vUv - vec2(0.5)) * 2.0;
+            float r = length(p);
+            if (r > 1.0) discard;
+            float n = fbm(p * 2.4 + vec2(uTime * 0.03, -uTime * 0.02));
+            float haze = smoothstep(0.22, 0.9, n) * smoothstep(1.0, 0.3, r);
+            // Softly dim lower-center behind the glass portal card for readable contrast
+            float cardQuietZone = 1.0 - 0.55 * exp(-pow(p.x * 2.2, 2.0) - pow((p.y + 0.42) * 2.4, 2.0));
+            vec3 col = mix(vec3(0.22, 0.09, 0.46), vec3(0.05, 0.42, 0.68), n);
+            col += vec3(0.85, 0.35, 0.58) * pow(n, 2.5) * 0.45;
+            gl_FragColor = vec4(col * cardQuietZone, haze * cardQuietZone * uOpacity * 0.55);
+          }
+        `,
+      })
+    );
+    const webHazeMesh = new THREE.Mesh(track(new THREE.PlaneGeometry(42, 28)), webHazeMat);
+    webHazeMesh.position.set(0, 0, -12);
+    cosmicWebGroup.add(webHazeMesh);
+
+    // Sculpted 3D Cosmic Web Junction Nodes
+    const webNodeCount = 78;
     const webNodes: THREE.Vector3[] = [];
-    const webNodePos = new Float32Array(webNodeCount * 3);
-    const webNodeCol = new Float32Array(webNodeCount * 3);
     const webPalette = [
-      new THREE.Color('#00f5ff'),
-      new THREE.Color('#a855f7'),
-      new THREE.Color('#fbbf24'),
+      new THREE.Color('#22d3ee'), // Luminous Cyan
+      new THREE.Color('#a855f7'), // Celestial Violet
+      new THREE.Color('#fbbf24'), // Warm Gold
+      new THREE.Color('#fb7185'), // Rose Accent
     ];
 
     for (let i = 0; i < webNodeCount; i++) {
-      // Sculpted universe-scale dual-lobe neural brain cosmic web
       const side = i % 2 === 0 ? -1 : 1;
-      const u = Math.random() * Math.PI * 2;
-      const v = Math.acos(2 * Math.random() - 1);
-      const rad = 2.8 + Math.random() * 7.8;
-      const x = (Math.abs(Math.sin(v) * Math.cos(u)) * 0.85 + 0.14) * side * rad * 1.15;
-      const y = Math.cos(v) * rad * 0.72;
-      const z = Math.sin(v) * Math.sin(u) * rad * 0.95;
-
+      const u = (i * 2.39996) % (Math.PI * 2);
+      const v = Math.acos(1 - (2 * (i + 0.5)) / webNodeCount);
+      const rad = 3.2 + ((i * 1.618) % 1) * 7.8;
+      const x = (Math.abs(Math.sin(v) * Math.cos(u)) * 0.85 + 0.16) * side * rad * 1.2;
+      const y = Math.cos(v) * rad * 0.72 + 0.6;
+      const z = Math.sin(v) * Math.sin(u) * rad * 0.9;
       webNodes.push(new THREE.Vector3(x, y, z));
-      webNodePos[i * 3] = x;
-      webNodePos[i * 3 + 1] = y;
-      webNodePos[i * 3 + 2] = z;
-
-      const c = webPalette[i % webPalette.length];
-      webNodeCol[i * 3] = c.r;
-      webNodeCol[i * 3 + 1] = c.g;
-      webNodeCol[i * 3 + 2] = c.b;
     }
 
-    const webNodeGeo = new THREE.BufferGeometry();
-    webNodeGeo.setAttribute('position', new THREE.BufferAttribute(webNodePos, 3));
-    webNodeGeo.setAttribute('color', new THREE.BufferAttribute(webNodeCol, 3));
-    const webNodeMat = new THREE.PointsMaterial({
-      size: 0.42,
-      map: softDotTex,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const cosmicWebNodes = new THREE.Points(webNodeGeo, webNodeMat);
+    // Multi-layered star-cluster particles around every web junction
+    const clusterPerNode = 14;
+    const totalWebStars = webNodeCount * clusterPerNode;
+    const webStarGeo = track(new THREE.BufferGeometry());
+    const webStarPos = new Float32Array(totalWebStars * 3);
+    const webStarCol = new Float32Array(totalWebStars * 3);
+    const webStarSize = new Float32Array(totalWebStars);
+    const webStarPhase = new Float32Array(totalWebStars);
+
+    for (let n = 0; n < webNodeCount; n++) {
+      const node = webNodes[n];
+      const baseCol = webPalette[n % webPalette.length];
+      for (let k = 0; k < clusterPerNode; k++) {
+        const idx = n * clusterPerNode + k;
+        const isCenter = k === 0;
+        const spread = isCenter ? 0 : 0.18 + Math.random() * 0.65;
+        const a = Math.random() * Math.PI * 2;
+        const b = Math.acos(2 * Math.random() - 1);
+        webStarPos[idx * 3] = node.x + Math.sin(b) * Math.cos(a) * spread;
+        webStarPos[idx * 3 + 1] = node.y + Math.sin(b) * Math.sin(a) * spread;
+        webStarPos[idx * 3 + 2] = node.z + Math.cos(b) * spread;
+
+        const c = isCenter ? new THREE.Color('#ffffff').lerp(baseCol, 0.35) : baseCol;
+        webStarCol[idx * 3] = c.r;
+        webStarCol[idx * 3 + 1] = c.g;
+        webStarCol[idx * 3 + 2] = c.b;
+        webStarSize[idx] = isCenter ? 1.15 : 0.24 + Math.random() * 0.35;
+        webStarPhase[idx] = Math.random() * Math.PI * 2.0;
+      }
+    }
+    webStarGeo.setAttribute('position', new THREE.BufferAttribute(webStarPos, 3));
+    webStarGeo.setAttribute('color', new THREE.BufferAttribute(webStarCol, 3));
+    webStarGeo.setAttribute('aSize', new THREE.BufferAttribute(webStarSize, 1));
+    webStarGeo.setAttribute('aPhase', new THREE.BufferAttribute(webStarPhase, 1));
+
+    const webNodeUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uPixelRatio: { value: pixelRatio },
+    };
+    const webNodeMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: webNodeUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        vertexShader: `
+          attribute float aSize;
+          attribute float aPhase;
+          attribute vec3 color;
+          varying vec3 vColor;
+          varying float vPhase;
+          uniform float uPixelRatio;
+          void main() {
+            vColor = color;
+            vPhase = aPhase;
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            float dist = max(-mvPos.z, 1.0);
+            gl_PointSize = clamp(aSize * uPixelRatio * (340.0 / dist), 2.0, 56.0);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec3 vColor;
+          varying float vPhase;
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 uv = gl_PointCoord - vec2(0.5);
+            float d = length(uv) * 2.0;
+            if (d > 1.0) discard;
+            float pulse = 0.78 + 0.22 * sin(uTime * 2.4 + vPhase);
+            float halo = exp(-d * d * 3.8);
+            float core = exp(-d * d * 18.0);
+            gl_FragColor = vec4(vColor * pulse + vec3(core * 0.65), (halo + core * 0.8) * uOpacity);
+          }
+        `,
+      })
+    );
+    const cosmicWebNodes = new THREE.Points(webStarGeo, webNodeMat);
     cosmicWebGroup.add(cosmicWebNodes);
 
-    const filamentPositions: number[] = [];
-    const filamentColors: number[] = [];
+    // Multi-layered glowing volumetric energy filaments (thick outer halo + bright inner core + traveling pulses)
+    const filamentPairs: Array<[number, number]> = [];
     for (let i = 0; i < webNodeCount; i++) {
       for (let j = i + 1; j < webNodeCount; j++) {
-        if (webNodes[i].distanceTo(webNodes[j]) < 5.1) {
-          filamentPositions.push(
-            webNodes[i].x,
-            webNodes[i].y,
-            webNodes[i].z,
-            webNodes[j].x,
-            webNodes[j].y,
-            webNodes[j].z
-          );
-          const c1 = webPalette[i % webPalette.length];
-          const c2 = webPalette[j % webPalette.length];
-          filamentColors.push(c1.r, c1.g, c1.b, c2.r, c2.g, c2.b);
+        if (webNodes[i].distanceTo(webNodes[j]) < 5.2) {
+          filamentPairs.push([i, j]);
         }
       }
     }
-    const webLineGeo = new THREE.BufferGeometry();
-    webLineGeo.setAttribute('position', new THREE.Float32BufferAttribute(filamentPositions, 3));
-    webLineGeo.setAttribute('color', new THREE.Float32BufferAttribute(filamentColors, 3));
-    const webLineMat = new THREE.LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const cosmicWebFilaments = new THREE.LineSegments(webLineGeo, webLineMat);
+
+    const beamSegCount = filamentPairs.length;
+    const beamVerts = new Float32Array(beamSegCount * 4 * 3);
+    const beamOtherVerts = new Float32Array(beamSegCount * 4 * 3);
+    const beamSide = new Float32Array(beamSegCount * 4);
+    const beamAlong = new Float32Array(beamSegCount * 4);
+    const beamColorA = new Float32Array(beamSegCount * 4 * 3);
+    const beamColorB = new Float32Array(beamSegCount * 4 * 3);
+    const beamPhase = new Float32Array(beamSegCount * 4);
+    const beamIndices: number[] = [];
+
+    for (let s = 0; s < beamSegCount; s++) {
+      const [ia, ib] = filamentPairs[s];
+      const pA = webNodes[ia];
+      const pB = webNodes[ib];
+      const cA = webPalette[ia % webPalette.length];
+      const cB = webPalette[ib % webPalette.length];
+      const phase = (s * 0.37) % 1.0;
+
+      const corners: Array<[THREE.Vector3, THREE.Vector3, number, number]> = [
+        [pA, pB, -1.0, 0.0],
+        [pA, pB, 1.0, 0.0],
+        [pB, pA, -1.0, 1.0],
+        [pB, pA, 1.0, 1.0],
+      ];
+
+      for (let k = 0; k < 4; k++) {
+        const vi = s * 4 + k;
+        const [selfP, otherP, sideVal, alongVal] = corners[k];
+        beamVerts[vi * 3] = selfP.x;
+        beamVerts[vi * 3 + 1] = selfP.y;
+        beamVerts[vi * 3 + 2] = selfP.z;
+
+        beamOtherVerts[vi * 3] = otherP.x;
+        beamOtherVerts[vi * 3 + 1] = otherP.y;
+        beamOtherVerts[vi * 3 + 2] = otherP.z;
+
+        beamSide[vi] = sideVal;
+        beamAlong[vi] = alongVal;
+        beamPhase[vi] = phase;
+
+        beamColorA[vi * 3] = cA.r;
+        beamColorA[vi * 3 + 1] = cA.g;
+        beamColorA[vi * 3 + 2] = cA.b;
+
+        beamColorB[vi * 3] = cB.r;
+        beamColorB[vi * 3 + 1] = cB.g;
+        beamColorB[vi * 3 + 2] = cB.b;
+      }
+
+      const base = s * 4;
+      beamIndices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+    }
+
+    const filamentGeo = track(new THREE.BufferGeometry());
+    filamentGeo.setAttribute('position', new THREE.BufferAttribute(beamVerts, 3));
+    filamentGeo.setAttribute('aOther', new THREE.BufferAttribute(beamOtherVerts, 3));
+    filamentGeo.setAttribute('aSide', new THREE.BufferAttribute(beamSide, 1));
+    filamentGeo.setAttribute('aAlong', new THREE.BufferAttribute(beamAlong, 1));
+    filamentGeo.setAttribute('aColorA', new THREE.BufferAttribute(beamColorA, 3));
+    filamentGeo.setAttribute('aColorB', new THREE.BufferAttribute(beamColorB, 3));
+    filamentGeo.setAttribute('aPhase', new THREE.BufferAttribute(beamPhase, 1));
+    filamentGeo.setIndex(beamIndices);
+
+    const filamentUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    };
+    const filamentMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: filamentUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          attribute vec3 aOther;
+          attribute float aSide;
+          attribute float aAlong;
+          attribute vec3 aColorA;
+          attribute vec3 aColorB;
+          attribute float aPhase;
+          varying float vSide;
+          varying float vAlong;
+          varying vec3 vColor;
+          varying float vPhase;
+          varying vec3 vWorldPos;
+          void main() {
+            vSide = aSide;
+            vAlong = aAlong;
+            vPhase = aPhase;
+            vColor = mix(aColorA, aColorB, aAlong);
+
+            vec4 worldSelf = modelMatrix * vec4(position, 1.0);
+            vec4 worldOther = modelMatrix * vec4(aOther, 1.0);
+            vec3 dirRaw = aAlong < 0.5 ? (worldOther.xyz - worldSelf.xyz) : (worldSelf.xyz - worldOther.xyz);
+            float dirLen = length(dirRaw);
+            vec3 dir = dirLen > 0.0001 ? dirRaw / dirLen : vec3(1.0, 0.0, 0.0);
+
+            vec3 toCamRaw = cameraPosition - worldSelf.xyz;
+            float camLen = length(toCamRaw);
+            vec3 toCam = camLen > 0.0001 ? toCamRaw / camLen : vec3(0.0, 0.0, 1.0);
+
+            vec3 perpRaw = cross(dir, toCam);
+            float perpLen = length(perpRaw);
+            vec3 perp = perpLen > 0.0001 ? perpRaw / perpLen : vec3(0.0, 1.0, 0.0);
+
+            vec3 offsetPos = worldSelf.xyz + perp * (aSide * 0.24);
+            vWorldPos = offsetPos;
+            gl_Position = projectionMatrix * viewMatrix * vec4(offsetPos, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying float vSide;
+          varying float vAlong;
+          varying vec3 vColor;
+          varying float vPhase;
+          varying vec3 vWorldPos;
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            float d = abs(vSide);
+            float core = exp(-d * d * 24.0);
+            float halo = exp(-d * d * 3.6) * 0.45;
+
+            // Traveling luminous energy pulse moving along filament between nodes
+            float pPos = fract(vAlong - uTime * 0.36 + vPhase);
+            float pulse = exp(-pow((pPos - 0.5) * 9.0, 2.0)) * 1.65;
+            float endSoft = smoothstep(0.0, 0.06, vAlong) * smoothstep(1.0, 0.94, vAlong);
+
+            // Balanced contrast behind lower-center glass card
+            float cardContrast = 1.0 - 0.42 * exp(-pow(vWorldPos.x * 0.14, 2.0) - pow((vWorldPos.y + 3.2) * 0.22, 2.0));
+
+            vec3 col = vColor * (halo + core * 0.95) + vec3(1.0, 0.98, 0.92) * (core * 0.45 + pulse * core);
+            float alpha = (halo + core * 0.85 + pulse * exp(-d * d * 8.0)) * endSoft * cardContrast * uOpacity;
+            gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+          }
+        `,
+      })
+    );
+    const cosmicWebFilaments = new THREE.Mesh(filamentGeo, filamentMat);
     cosmicWebGroup.add(cosmicWebFilaments);
 
-    // 4D Wormhole Tunnel (open-ended cylinder along Z-axis around the camera)
-    const wormholeGeo = new THREE.CylinderGeometry(7.5, 7.5, 48, 48, 24, true);
+    // ─── OVERHAUL 4: CELESTIAL / DIVINE HYPERSPACE TRAVEL TUNNEL ─────────────
+    const wormholeGeo = track(new THREE.CylinderGeometry(8.5, 8.5, 56, 64, 24, true));
     wormholeGeo.rotateX(Math.PI / 2);
     const wormholeUniforms = {
       uTime: { value: 0 },
       uOpacity: { value: 0 },
-      uColorCyan: { value: new THREE.Color('#00f5ff') },
-      uColorViolet: { value: new THREE.Color('#8b5cf6') },
+      uSpeed: { value: 0 },
     };
-    const wormholeMat = new THREE.ShaderMaterial({
-      uniforms: wormholeUniforms,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.BackSide,
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform float uOpacity;
-        uniform vec3 uColorCyan;
-        uniform vec3 uColorViolet;
-        varying vec2 vUv;
+    const wormholeMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: wormholeUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.BackSide,
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          uniform float uSpeed;
+          varying vec2 vUv;
+          ${GLSL_FBM}
+          void main() {
+            if (uOpacity <= 0.005) discard;
 
-        void main() {
-          if (uOpacity <= 0.005) discard;
+            // Keep center/far ends clear so destination objects remain crisp
+            float endFade = smoothstep(0.0, 0.26, vUv.y) * smoothstep(1.0, 0.62, vUv.y);
+            float angle = vUv.x * 6.2831853;
 
-          // Keep center/far ends clear so galaxies remain sharp
-          float endFade = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.65, vUv.y);
+            // Seam-free cylindrical coordinates for volumetric nebula clouds
+            vec2 cylCoord = vec2(cos(angle) * 2.1, sin(angle) * 2.1) + vec2(0.0, vUv.y * 6.0 - uTime * (1.2 + uSpeed * 2.4));
+            float neb1 = fbm(cylCoord);
+            float neb2 = fbm(cylCoord * 1.9 + vec2(3.1, -uTime * 1.8));
+            float cloud = smoothstep(0.28, 0.92, neb1 * 0.65 + neb2 * 0.35);
 
-          // Flowing warped energy rings along Z (vUv.y)
-          float ringWave = sin(vUv.y * 42.0 - uTime * 9.0 + sin(vUv.x * 18.8495) * 1.5);
-          float rings = smoothstep(0.45, 0.98, ringWave) * 0.7;
+            // Luminous iridescent celestial energy ribbons (pearl-white, violet, rose, emerald)
+            float ribbonWave1 = sin(angle * 3.0 + vUv.y * 14.0 - uTime * 3.2 + neb1 * 3.2);
+            float ribbon1 = exp(-pow(ribbonWave1 * 2.6, 2.0));
+            float ribbonWave2 = cos(angle * 4.0 - vUv.y * 10.0 + uTime * 2.6 + neb2 * 2.8);
+            float ribbon2 = exp(-pow(ribbonWave2 * 3.0, 2.0));
 
-          // High-speed longitudinal light streaks
-          float streakAngle = vUv.x * 62.8318;
-          float streaks = pow(max(0.0, sin(streakAngle + sin(vUv.y * 12.0 - uTime * 4.0) * 2.0)), 6.0);
-          float streakFlow = 0.55 + 0.45 * sin(vUv.y * 28.0 - uTime * 14.0 + vUv.x * 12.0);
+            // High-speed 3D starlight streaks rushing toward the camera
+            float streakAngle = sin(angle * 22.0 + neb1 * 1.6);
+            float streakMask = pow(max(streakAngle, 0.0), 12.0);
+            float streakPulse = 0.5 + 0.5 * sin(vUv.y * 36.0 - uTime * (10.0 + uSpeed * 12.0) + angle * 5.0);
+            float streaks = streakMask * streakPulse * 1.35;
 
-          vec3 col = mix(uColorViolet, uColorCyan, 0.5 + 0.5 * sin(vUv.y * 10.0 - uTime * 3.0));
-          float intensity = (rings + streaks * streakFlow * 1.15) * endFade;
+            vec3 pearlWhite = vec3(0.96, 0.98, 1.0);
+            vec3 violet = vec3(0.66, 0.34, 0.98);
+            vec3 rose = vec3(0.98, 0.45, 0.56);
+            vec3 emerald = vec3(0.2, 0.85, 0.62);
 
-          gl_FragColor = vec4(col * intensity, intensity * uOpacity);
-        }
-      `,
-    });
+            vec3 col = mix(violet, rose, neb2) * cloud * 0.72
+                     + mix(pearlWhite, emerald, 0.5 + 0.5 * sin(vUv.y * 8.0 + uTime)) * ribbon1 * 0.75
+                     + mix(violet, pearlWhite, 0.45) * ribbon2 * 0.55
+                     + pearlWhite * streaks;
+
+            float intensity = (cloud * 0.55 + ribbon1 * 0.6 + ribbon2 * 0.45 + streaks) * endFade;
+            gl_FragColor = vec4(col * endFade, clamp(intensity * uOpacity, 0.0, 1.0));
+          }
+        `,
+      })
+    );
     const wormholeMesh = new THREE.Mesh(wormholeGeo, wormholeMat);
     scene.add(wormholeMesh);
 
     // =========================================================================
-    // 2. FOREGROUND 3D HOLOGRAPHIC ORB (SMOOTH VOLUMETRIC ENERGY CORE)
+    // 2. FOREGROUND 3D HOLOGRAPHIC ORB (0% INITIAL PLASMA CORE & GYRO RINGS)
     // =========================================================================
     const orbGroup = new THREE.Group();
     orbGroup.position.set(0, 0.55, 0);
     scene.add(orbGroup);
 
-    // Smooth Volumetric Energy Core (High-segment Sphere + GLSL Fresnel & Plasma Shader)
     const energyCoreUniforms = {
       uTime: { value: 0 },
       uCoreColor: { value: new THREE.Color('#ff9500') },
       uHotColor: { value: new THREE.Color('#fff7d6') },
       uRimColor: { value: new THREE.Color('#ffbe3b') },
     };
-    const energyCoreMat = new THREE.ShaderMaterial({
-      uniforms: energyCoreUniforms,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      vertexShader: `
-        varying vec3 vNormal;
-        varying vec3 vViewDir;
-        varying vec3 vLocalPos;
-        void main() {
-          vLocalPos = position;
-          vNormal = normalize(normalMatrix * normal);
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vViewDir = normalize(-mvPos.xyz);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform vec3 uCoreColor;
-        uniform vec3 uHotColor;
-        uniform vec3 uRimColor;
-        varying vec3 vNormal;
-        varying vec3 vViewDir;
-        varying vec3 vLocalPos;
-
-        void main() {
-          float ndotv = max(dot(normalize(vNormal), normalize(vViewDir)), 0.0);
-          float fresnel = pow(1.0 - ndotv, 2.4);
-          float innerHeat = pow(ndotv, 1.85);
-
-          float plasma =
-            0.5 +
-            0.28 * sin(vLocalPos.x * 5.5 + uTime * 1.6) * cos(vLocalPos.y * 5.2 - uTime * 1.2) +
-            0.22 * sin(vLocalPos.z * 7.5 + uTime * 2.1);
-
-          vec3 col = mix(uCoreColor, uHotColor, clamp(innerHeat * 0.85 + plasma * 0.25, 0.0, 1.0));
-          col += uRimColor * fresnel * (0.9 + 0.35 * plasma);
-
-          float alpha = clamp(0.62 * innerHeat + 0.78 * (1.0 - fresnel * 0.45), 0.15, 0.98);
-          gl_FragColor = vec4(col, alpha);
-        }
-      `,
-    });
-    const energyCore = new THREE.Mesh(new THREE.SphereGeometry(0.58, 64, 64), energyCoreMat);
+    const energyCoreMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: energyCoreUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        vertexShader: `
+          varying vec3 vNormal;
+          varying vec3 vViewDir;
+          varying vec3 vLocalPos;
+          void main() {
+            vLocalPos = position;
+            vNormal = normalize(normalMatrix * normal);
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vViewDir = normalize(-mvPos.xyz);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform vec3 uCoreColor;
+          uniform vec3 uHotColor;
+          uniform vec3 uRimColor;
+          varying vec3 vNormal;
+          varying vec3 vViewDir;
+          varying vec3 vLocalPos;
+          void main() {
+            float ndotv = max(dot(normalize(vNormal), normalize(vViewDir)), 0.0);
+            float fresnel = pow(max(1.0 - ndotv, 0.0), 2.4);
+            float innerHeat = pow(ndotv, 1.85);
+            float plasma =
+              0.5 +
+              0.28 * sin(vLocalPos.x * 5.5 + uTime * 1.6) * cos(vLocalPos.y * 5.2 - uTime * 1.2) +
+              0.22 * sin(vLocalPos.z * 7.5 + uTime * 2.1);
+            vec3 col = mix(uCoreColor, uHotColor, clamp(innerHeat * 0.85 + plasma * 0.25, 0.0, 1.0));
+            col += uRimColor * fresnel * (0.9 + 0.35 * plasma);
+            float alpha = clamp(0.62 * innerHeat + 0.78 * (1.0 - fresnel * 0.45), 0.15, 0.98);
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+      })
+    );
+    const energyCore = new THREE.Mesh(
+      track(new THREE.SphereGeometry(0.58, 64, 64)),
+      energyCoreMat
+    );
     orbGroup.add(energyCore);
 
-    // Multi-Layered Soft Additive Glow Halo
-    const auraMat = new THREE.SpriteMaterial({
-      map: createGlowTexture([
-        [0, 'rgba(255, 175, 45, 0.58)'],
-        [0.35, 'rgba(255, 125, 0, 0.22)'],
-        [0.7, 'rgba(255, 100, 0, 0.06)'],
-        [1, 'rgba(255, 100, 0, 0.0)'],
-      ]),
-      transparent: true,
-      opacity: 0.9,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    const auraMat = track(
+      new THREE.SpriteMaterial({
+        map: track(
+          createGlowTexture([
+            [0, 'rgba(255, 175, 45, 0.58)'],
+            [0.35, 'rgba(255, 125, 0, 0.22)'],
+            [0.7, 'rgba(255, 100, 0, 0.06)'],
+            [1, 'rgba(255, 100, 0, 0.0)'],
+          ])
+        ),
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
     const coreAura = new THREE.Sprite(auraMat);
     coreAura.scale.set(2.85, 2.85, 1);
     orbGroup.add(coreAura);
 
-    const innerAuraMat = new THREE.SpriteMaterial({
-      map: createGlowTexture([
-        [0, 'rgba(255, 248, 220, 0.75)'],
-        [0.4, 'rgba(255, 190, 59, 0.28)'],
-        [1, 'rgba(255, 150, 0, 0.0)'],
-      ]),
-      transparent: true,
-      opacity: 0.82,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    const innerAuraMat = track(
+      new THREE.SpriteMaterial({
+        map: track(
+          createGlowTexture([
+            [0, 'rgba(255, 248, 220, 0.75)'],
+            [0.4, 'rgba(255, 190, 59, 0.28)'],
+            [1, 'rgba(255, 150, 0, 0.0)'],
+          ])
+        ),
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
     const innerAura = new THREE.Sprite(innerAuraMat);
     innerAura.scale.set(1.75, 1.75, 1);
     orbGroup.add(innerAura);
 
-    // Ultra-Thin Laser Hologram Neural Lattice
-    const innerCageMat = new THREE.MeshBasicMaterial({
-      color: 0x00f5ff,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.2,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const innerCage = new THREE.Mesh(new THREE.IcosahedronGeometry(1.12, 2), innerCageMat);
+    const innerCageMat = track(
+      new THREE.MeshBasicMaterial({
+        color: 0x00f5ff,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.2,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const innerCage = new THREE.Mesh(
+      track(new THREE.IcosahedronGeometry(1.12, 2)),
+      innerCageMat
+    );
     orbGroup.add(innerCage);
 
-    const outerCageMat = new THREE.MeshBasicMaterial({
-      color: 0x00f5ff,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.14,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const outerCage = new THREE.Mesh(new THREE.IcosahedronGeometry(1.62, 3), outerCageMat);
+    const outerCageMat = track(
+      new THREE.MeshBasicMaterial({
+        color: 0x00f5ff,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.14,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const outerCage = new THREE.Mesh(
+      track(new THREE.IcosahedronGeometry(1.62, 3)),
+      outerCageMat
+    );
     orbGroup.add(outerCage);
 
-    // Varying-Size Glowing Fibonacci Energy Nodes
     const shellCount = 2200;
-    const shellGeo = new THREE.BufferGeometry();
+    const shellGeo = track(new THREE.BufferGeometry());
     const shellPos = new Float32Array(shellCount * 3);
     const shellColors = new Float32Array(shellCount * 3);
     const shellSizes = new Float32Array(shellCount);
@@ -1039,85 +1582,106 @@ export default function HolographicBrain({
 
     const shellUniforms = {
       uMap: { value: softDotTex },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+      uPixelRatio: { value: pixelRatio },
     };
-    const shellMat = new THREE.ShaderMaterial({
-      uniforms: shellUniforms,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      vertexShader: `
-        attribute float aSize;
-        attribute vec3 color;
-        varying vec3 vColor;
-        uniform float uPixelRatio;
-        void main() {
-          vColor = color;
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * uPixelRatio * (320.0 / -mvPosition.z);
-          gl_Position = projectionMatrix * mvPosition;
-        }
-      `,
-      fragmentShader: `
-        uniform sampler2D uMap;
-        varying vec3 vColor;
-        void main() {
-          vec4 tex = texture2D(uMap, gl_PointCoord);
-          if (tex.a < 0.02) discard;
-          gl_FragColor = vec4(vColor, tex.a * 0.96);
-        }
-      `,
-    });
+    const shellMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: shellUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        vertexShader: `
+          attribute float aSize;
+          attribute vec3 color;
+          varying vec3 vColor;
+          uniform float uPixelRatio;
+          void main() {
+            vColor = color;
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            float dist = max(-mvPosition.z, 0.5);
+            gl_PointSize = clamp(aSize * uPixelRatio * (320.0 / dist), 1.5, 42.0);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uMap;
+          varying vec3 vColor;
+          void main() {
+            vec4 tex = texture2D(uMap, gl_PointCoord);
+            if (tex.a < 0.02) discard;
+            gl_FragColor = vec4(vColor, tex.a * 0.96);
+          }
+        `,
+      })
+    );
     const particleShell = new THREE.Points(shellGeo, shellMat);
     orbGroup.add(particleShell);
 
-    // 3 Sleek, Angled Luminous Gyroscope Light Rings + Orbiting Sparks
-    const ring1Mat = new THREE.MeshBasicMaterial({
-      color: 0xffbe3b,
-      transparent: true,
-      opacity: 0.68,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(1.84, 0.008, 12, 128), ring1Mat);
+    const ring1Mat = track(
+      new THREE.MeshBasicMaterial({
+        color: 0xffbe3b,
+        transparent: true,
+        opacity: 0.68,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const ring1 = new THREE.Mesh(
+      track(new THREE.TorusGeometry(1.84, 0.008, 12, 128)),
+      ring1Mat
+    );
     ring1.rotation.set(1.18, 0.38, 0.1);
     orbGroup.add(ring1);
 
-    const ring2Mat = new THREE.MeshBasicMaterial({
-      color: 0x00f5ff,
-      transparent: true,
-      opacity: 0.62,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.98, 0.007, 12, 128), ring2Mat);
+    const ring2Mat = track(
+      new THREE.MeshBasicMaterial({
+        color: 0x00f5ff,
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const ring2 = new THREE.Mesh(
+      track(new THREE.TorusGeometry(1.98, 0.007, 12, 128)),
+      ring2Mat
+    );
     ring2.rotation.set(-0.98, 0.52, 0.35);
     orbGroup.add(ring2);
 
-    const ring3Mat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.48,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const ring3 = new THREE.Mesh(new THREE.TorusGeometry(2.12, 0.006, 12, 128), ring3Mat);
+    const ring3Mat = track(
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const ring3 = new THREE.Mesh(
+      track(new THREE.TorusGeometry(2.12, 0.006, 12, 128)),
+      ring3Mat
+    );
     ring3.rotation.set(0.45, -1.05, 0.25);
     orbGroup.add(ring3);
 
     const createRingSpark = (rgba: string, scale: number) => {
-      const sprite = new THREE.Sprite(
+      const tex = track(
+        createGlowTexture([
+          [0, 'rgba(255, 255, 255, 1.0)'],
+          [0.22, rgba],
+          [1, 'rgba(0, 0, 0, 0.0)'],
+        ])
+      );
+      const mat = track(
         new THREE.SpriteMaterial({
-          map: createGlowTexture([
-            [0, 'rgba(255, 255, 255, 1.0)'],
-            [0.22, rgba],
-            [1, 'rgba(0, 0, 0, 0.0)'],
-          ]),
+          map: tex,
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         })
       );
+      const sprite = new THREE.Sprite(mat);
       sprite.scale.set(scale, scale, 1);
       return sprite;
     };
@@ -1129,7 +1693,6 @@ export default function HolographicBrain({
     const spark3 = createRingSpark('rgba(167, 139, 250, 0.9)', 0.36);
     ring3.add(spark3);
 
-    // Outer HUD Radar Ticks Ring (Sci-Fi Ring Around Orb)
     const tickCount = 64;
     const tickPositions: number[] = [];
     for (let i = 0; i < tickCount; i++) {
@@ -1139,14 +1702,16 @@ export default function HolographicBrain({
       tickPositions.push(Math.cos(a) * rIn, Math.sin(a) * rIn, 0);
       tickPositions.push(Math.cos(a) * rOut, Math.sin(a) * rOut, 0);
     }
-    const tickGeo = new THREE.BufferGeometry();
+    const tickGeo = track(new THREE.BufferGeometry());
     tickGeo.setAttribute('position', new THREE.Float32BufferAttribute(tickPositions, 3));
-    const tickMat = new THREE.LineBasicMaterial({
-      color: 0xf59e0b,
-      transparent: true,
-      opacity: 0.28,
-      depthWrite: false,
-    });
+    const tickMat = track(
+      new THREE.LineBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      })
+    );
     const hudTicks = new THREE.LineSegments(tickGeo, tickMat);
     orbGroup.add(hudTicks);
 
@@ -1157,10 +1722,11 @@ export default function HolographicBrain({
       appliedDark = dark;
 
       spaceGroup.visible = dark;
+      flightGroup.visible = dark;
 
       const primary = new THREE.Color(dark ? '#ffbe3b' : '#e11d48');
       const secondary = new THREE.Color(dark ? '#00f5ff' : '#059669');
-      const cageColor = new THREE.Color(dark ? '#00f5ff' : '#059669');
+      const cageColor = new THREE.Color(dark ? '#00f0ff' : '#059669');
       const blendMode = dark ? THREE.AdditiveBlending : THREE.NormalBlending;
 
       energyCoreUniforms.uCoreColor.value.setHex(dark ? 0xff9500 : 0xe11d48);
@@ -1200,35 +1766,41 @@ export default function HolographicBrain({
       tickMat.color.copy(primary);
 
       auraMat.blending = blendMode;
-      auraMat.map = createGlowTexture(
-        dark
-          ? [
-              [0, 'rgba(255, 175, 45, 0.58)'],
-              [0.35, 'rgba(255, 125, 0, 0.22)'],
-              [0.7, 'rgba(255, 100, 0, 0.06)'],
-              [1, 'rgba(255, 100, 0, 0.0)'],
-            ]
-          : [
-              [0, 'rgba(225, 29, 72, 0.36)'],
-              [0.4, 'rgba(251, 113, 133, 0.14)'],
-              [1, 'rgba(225, 29, 72, 0.0)'],
-            ]
+      if (auraMat.map) auraMat.map.dispose();
+      auraMat.map = track(
+        createGlowTexture(
+          dark
+            ? [
+                [0, 'rgba(255, 175, 45, 0.58)'],
+                [0.35, 'rgba(255, 125, 0, 0.22)'],
+                [0.7, 'rgba(255, 100, 0, 0.06)'],
+                [1, 'rgba(255, 100, 0, 0.0)'],
+              ]
+            : [
+                [0, 'rgba(225, 29, 72, 0.36)'],
+                [0.4, 'rgba(251, 113, 133, 0.14)'],
+                [1, 'rgba(225, 29, 72, 0.0)'],
+              ]
+        )
       );
       auraMat.needsUpdate = true;
 
       innerAuraMat.blending = blendMode;
-      innerAuraMat.map = createGlowTexture(
-        dark
-          ? [
-              [0, 'rgba(255, 248, 220, 0.75)'],
-              [0.4, 'rgba(255, 190, 59, 0.28)'],
-              [1, 'rgba(255, 150, 0, 0.0)'],
-            ]
-          : [
-              [0, 'rgba(255, 228, 230, 0.7)'],
-              [0.4, 'rgba(251, 113, 133, 0.24)'],
-              [1, 'rgba(225, 29, 72, 0.0)'],
-            ]
+      if (innerAuraMat.map) innerAuraMat.map.dispose();
+      innerAuraMat.map = track(
+        createGlowTexture(
+          dark
+            ? [
+                [0, 'rgba(255, 248, 220, 0.75)'],
+                [0.4, 'rgba(255, 190, 59, 0.28)'],
+                [1, 'rgba(255, 150, 0, 0.0)'],
+              ]
+            : [
+                [0, 'rgba(255, 228, 230, 0.7)'],
+                [0.4, 'rgba(251, 113, 133, 0.24)'],
+                [1, 'rgba(225, 29, 72, 0.0)'],
+              ]
+        )
       );
       innerAuraMat.needsUpdate = true;
 
@@ -1242,11 +1814,6 @@ export default function HolographicBrain({
 
     syncThemeColors(darkModeRef.current);
 
-    // Interactive Drag for Foreground Orb + Human Eye Look-Around (without locking scroll)
-    let isDragging = false;
-    let prevX = 0;
-    let prevY = 0;
-    let targetRotX = 0;
     let targetRotY = 0;
     let targetLookYaw = 0;
     let targetLookPitch = 0;
@@ -1255,32 +1822,14 @@ export default function HolographicBrain({
     let currentFov = 60;
     let wormholeOpacity = 0;
 
-    const onPointerDown = (e: PointerEvent) => {
-      isDragging = true;
-      prevX = e.clientX;
-      prevY = e.clientY;
-    };
     const onPointerMove = (e: PointerEvent) => {
       const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
       const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
       targetLookYaw = -nx * 0.14;
       targetLookPitch = -ny * 0.09;
-
-      if (!isDragging) return;
-      const dx = e.clientX - prevX;
-      const dy = e.clientY - prevY;
-      prevX = e.clientX;
-      prevY = e.clientY;
-      targetRotY += dx * 0.0055;
-      targetRotX += dy * 0.0055;
-    };
-    const onPointerUp = () => {
-      isDragging = false;
     };
 
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('pointermove', onPointerMove);
-    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
 
     const onResize = () => {
       if (!container) return;
@@ -1302,10 +1851,9 @@ export default function HolographicBrain({
 
       syncThemeColors(darkModeRef.current);
 
-      // Foreground Orb Smooth Autonomous + Drag Rotation
+      // Foreground Orb Smooth Autonomous Rotation
       targetRotY += delta * 0.14;
       orbGroup.rotation.y += (targetRotY - orbGroup.rotation.y) * 0.08;
-      orbGroup.rotation.x += (targetRotX - orbGroup.rotation.x) * 0.08;
 
       energyCoreUniforms.uTime.value = elapsed;
       energyCore.rotation.y -= delta * 0.22;
@@ -1317,7 +1865,6 @@ export default function HolographicBrain({
       ring3.rotation.z += delta * 0.18;
       hudTicks.rotation.z -= delta * 0.04;
 
-      // Orbiting sparks along the 3 gyroscope rings
       const a1 = elapsed * 1.4;
       spark1.position.set(Math.cos(a1) * 1.84, Math.sin(a1) * 1.84, 0);
       const a2 = -elapsed * 1.15 + 2.1;
@@ -1328,16 +1875,17 @@ export default function HolographicBrain({
       const pulse = 1 + Math.sin(elapsed * 2.2) * 0.035;
       energyCore.scale.setScalar(pulse);
 
-      // ─── First-Person Human Eye POV Camera Rig & 0%->50% 3D Flight Path ───
+      // ─── First-Person Human Eye POV Camera Rig & 4D Flight Path ────────────
+      const extP = externalProgressRef.current;
+      const extV = externalVelocityRef.current;
       const p = THREE.MathUtils.clamp(
-        scrollProgressRef ? scrollProgressRef.current : propProgressRef.current,
+        extP ? extP.current : propProgressRef.current,
         0,
         1
       );
-      const rawVel = scrollVelocityRef ? scrollVelocityRef.current : propVelocityRef.current;
+      const rawVel = extV ? extV.current : propVelocityRef.current;
       const speedFactor = THREE.MathUtils.clamp(Math.abs(rawVel) * 2.6, 0, 1);
 
-      // Dynamic Speed FOV (60 stationary -> up to 78 at hyper-speed)
       const targetFov = 60 + speedFactor * 18;
       currentFov += (targetFov - currentFov) * 0.1;
       if (Math.abs(camera.fov - currentFov) > 0.02) {
@@ -1345,14 +1893,9 @@ export default function HolographicBrain({
         camera.updateProjectionMatrix();
       }
 
-      // Idle human breathing sway
       const breathX = Math.cos(elapsed * 0.55) * 0.025;
       const breathY = Math.sin(elapsed * 1.1) * 0.035;
 
-      // 3D Flight Path:
-      // Stage 1 (0->16% dive under orb), Stage 2 (16->34% Golden Galaxy), Stage 3 (34->52% Blue Galaxy),
-      // Stage 4 (52->68% Supernova z=-62), Stage 5 (68->82% Black Hole z=-84),
-      // Stage 6 (82->91% White Hole z=-98), Stage 7 (91->100% Cosmic Web Finale z=-110)
       let camX = 0;
       let camY = 0;
       let camZ = 4.5;
@@ -1361,49 +1904,52 @@ export default function HolographicBrain({
       let flightRoll = 0;
 
       if (p <= 0.16) {
+        // Stage 1: Dive cleanly underneath the Plasma Orb
         const t1 = THREE.MathUtils.smoothstep(p, 0, 0.16);
-        camZ = 4.5 - t1 * 6.5; // 4.5 -> -2.0 (cleanly dives underneath orb at z=0)
-        camY = -1.35 * t1; // 0 -> -1.35
+        camZ = 4.5 - t1 * 6.5; // 4.5 -> -2.0
+        camY = -1.35 * t1;
         flightPitch = Math.sin(t1 * Math.PI) * 0.14;
       } else if (p <= 0.34) {
+        // Stage 2: Fly directly into and through the 3D Volumetric Spiral Galaxy (z = -17.5)
         const t2 = THREE.MathUtils.smoothstep(p, 0.16, 0.34);
-        camZ = -2.0 - t2 * 20.0; // -2.0 -> -22.0
-        camX = -2.4 * Math.sin(t2 * Math.PI); // Banks left toward Golden Galaxy (z = -18)
-        camY = -1.35 * (1 - t2);
-        flightYaw = Math.sin(t2 * Math.PI) * 0.16;
-        flightRoll = Math.sin(t2 * Math.PI) * 0.055;
+        camZ = -2.0 - t2 * 26.0; // -2.0 -> -28.0
+        camX = -1.2 * Math.sin(t2 * Math.PI);
+        camY = -1.35 * (1 - t2) + Math.sin(t2 * Math.PI) * 0.45;
+        flightYaw = Math.sin(t2 * Math.PI) * 0.1;
+        flightRoll = Math.sin(t2 * Math.PI) * 0.05;
       } else if (p <= 0.52) {
+        // Stage 3: Smoothly zoom into the Static Full-Screen Shining Blue Star Cluster (z = -44.5)
         const t3 = THREE.MathUtils.smoothstep(p, 0.34, 0.52);
-        camZ = -22.0 - t3 * 18.0; // -22.0 -> -40.0
-        camX = 2.6 * Math.sin(t3 * Math.PI); // Banks right toward Blue Galaxy (z = -36)
-        camY = -0.08 * Math.sin(t3 * Math.PI);
-        flightYaw = -Math.sin(t3 * Math.PI) * 0.16;
-        flightRoll = -Math.sin(t3 * Math.PI) * 0.055;
+        camZ = -28.0 - t3 * 12.0; // -28.0 -> -40.0 (cluster fills 100% of viewport edge-to-edge)
+        camX = 0;
+        camY = 0;
       } else if (p <= 0.68) {
+        // Stage 4: Supernova Remnant passage (z = -62)
         const t4 = THREE.MathUtils.smoothstep(p, 0.52, 0.68);
-        camZ = -40.0 - t4 * 29.0; // -40.0 -> -69.0 (directly through Supernova at z = -62)
+        camZ = -40.0 - t4 * 29.0; // -40.0 -> -69.0
         camX = Math.sin(t4 * Math.PI) * 0.55;
         camY = Math.cos(t4 * Math.PI) * 0.22;
         flightRoll = Math.sin(t4 * Math.PI) * 0.04;
       } else if (p <= 0.82) {
+        // Stage 5: Gargantua Black Hole plunge (z = -84)
         const t5 = THREE.MathUtils.smoothstep(p, 0.68, 0.82);
-        camZ = -69.0 - t5 * 19.0; // -69.0 -> -88.0 (past/into Black Hole at z = -84)
+        camZ = -69.0 - t5 * 19.0; // -69.0 -> -88.0
         camX = 0.4 * Math.sin(t5 * Math.PI);
         camY = 0.15 * Math.sin(t5 * Math.PI);
-        flightYaw = -Math.sin(t5 * Math.PI) * 0.08;
-        flightRoll = Math.sin(t5 * Math.PI) * 0.07;
+        flightYaw = -Math.sin(t5 * Math.PI) * 0.07;
+        flightRoll = Math.sin(t5 * Math.PI) * 0.06;
       } else if (p <= 0.91) {
+        // Stage 6: White Hole Burst (z = -98)
         const t6 = THREE.MathUtils.smoothstep(p, 0.82, 0.91);
-        camZ = -88.0 - t6 * 14.0; // -88.0 -> -102.0 (through White Hole Burst at z = -98)
+        camZ = -88.0 - t6 * 14.0; // -88.0 -> -102.0
         camX = -0.25 * Math.sin(t6 * Math.PI);
-        camY = 0;
       } else {
+        // Stage 7: Grand Finale 3D Cosmic Web halt (z = -110 facing -119)
         const t7 = THREE.MathUtils.smoothstep(p, 0.91, 1.0);
-        camZ = -102.0 - t7 * 8.0; // -102.0 -> -110.0 (smooth halt facing Cosmic Web at z = -114..-126)
-        camY = 0.15 * t7;
+        camZ = -102.0 - t7 * 8.0; // -102.0 -> -110.0
+        camY = 0.2 * t7;
       }
 
-      // Subtle 0% parallax drift blends smoothly out as flight starts
       const idleParallaxWeight = 1 - THREE.MathUtils.smoothstep(p, 0, 0.05);
       const idleDriftX = darkModeRef.current ? Math.sin(elapsed * 0.35) * 0.25 * idleParallaxWeight : 0;
       const idleDriftY = darkModeRef.current ? Math.cos(elapsed * 0.25) * 0.15 * idleParallaxWeight : 0;
@@ -1416,32 +1962,42 @@ export default function HolographicBrain({
       camera.rotation.x = flightPitch + currentLookPitch;
       camera.rotation.z = flightRoll;
 
-      // Dynamic proximity scaling & animations for Part 1 & Part 2 3D Space Objects
-      flightGroup.visible = darkModeRef.current;
       let wormholeStageBoost = 0;
 
       if (darkModeRef.current) {
-        // Stage 2: Golden Galaxy (z = -18)
-        const goldReveal = THREE.MathUtils.smoothstep(p, 0.06, 0.15);
-        const distGold = Math.abs(camZ - -18);
-        const goldScale = 1.0 + 1.3 * THREE.MathUtils.clamp(1 - distGold / 18, 0, 1);
-        flightGoldGalaxy.group.scale.setScalar(goldScale);
-        flightGoldGalaxy.mat.opacity = 0.92 * goldReveal;
-        flightGoldGalaxy.dustMat.opacity = 0.9 * goldReveal;
-        flightGoldGalaxy.plane.rotation.z += delta * 0.14;
-        flightGoldGalaxy.dust.rotation.z += delta * 0.18;
+        // Fade initial peripheral backdrop out cleanly once flight starts
+        const backdropFade = 1 - THREE.MathUtils.smoothstep(p, 0.04, 0.14);
+        bgNebulaLeft.mat.opacity = 0.58 * backdropFade;
+        bgNebulaRight.mat.opacity = 0.65 * backdropFade;
+        bgNebulaCornerGold.mat.opacity = 0.55 * backdropFade;
+        bgNebulaLeft.mesh.rotation.z += delta * 0.008;
+        bgNebulaRight.mesh.rotation.z += delta * 0.008;
+        bgNebulaCornerGold.mesh.rotation.z += delta * 0.015;
+        planetBlue.rotation.y += delta * 0.22;
+        planetAmber.rotation.y -= delta * 0.28;
 
-        // Stage 3: Blue Galaxy (z = -36)
-        const blueReveal = THREE.MathUtils.smoothstep(p, 0.22, 0.32);
-        const distBlue = Math.abs(camZ - -36);
-        const blueScale = 1.0 + 1.4 * THREE.MathUtils.clamp(1 - distBlue / 20, 0, 1);
-        flightBlueGalaxy.group.scale.setScalar(blueScale);
-        flightBlueGalaxy.mat.opacity = 0.92 * blueReveal;
-        flightBlueGalaxy.dustMat.opacity = 0.9 * blueReveal;
-        flightBlueGalaxy.plane.rotation.z -= delta * 0.14;
-        flightBlueGalaxy.dust.rotation.z -= delta * 0.18;
+        // Overhaul 1: True 3D Volumetric Logarithmic Spiral Galaxy (z = -17.5)
+        const galReveal =
+          THREE.MathUtils.smoothstep(p, 0.06, 0.16) *
+          (1 - THREE.MathUtils.smoothstep(p, 0.31, 0.37));
+        galUniforms.uTime.value = elapsed;
+        galUniforms.uOpacity.value = 0.96 * galReveal;
+        spiralGalaxyGroup.rotation.y += delta * 0.09;
 
-        // Stage 4: Supernova Remnant (z = -62)
+        // Overhaul 2: Static Full-Screen Shining Blue Star Cluster (z = -44.5)
+        // ZERO rotation, ZERO wobble, ZERO position drift!
+        const clReveal =
+          THREE.MathUtils.smoothstep(p, 0.26, 0.36) *
+          (1 - THREE.MathUtils.smoothstep(p, 0.5, 0.57));
+        const clZoomProximity = THREE.MathUtils.smoothstep(p, 0.34, 0.5);
+        const clScale = 1.0 + 0.55 * clZoomProximity;
+        blueClusterGroup.scale.setScalar(clScale);
+        blueNebulaUniforms.uTime.value = elapsed;
+        blueNebulaUniforms.uOpacity.value = clReveal;
+        clUniforms.uTime.value = elapsed;
+        clUniforms.uOpacity.value = 0.98 * clReveal;
+
+        // Stage 4: Procedural 3D Supernova Remnant (z = -62)
         const snReveal =
           THREE.MathUtils.smoothstep(p, 0.44, 0.56) *
           (1 - THREE.MathUtils.smoothstep(p, 0.68, 0.76));
@@ -1450,7 +2006,7 @@ export default function HolographicBrain({
           layer.mesh.rotation.z += delta * (0.08 + idx * 0.04) * (idx % 2 === 0 ? 1 : -1);
         });
         shockwaveUniforms.uTime.value = elapsed;
-        shockwaveUniforms.uOpacity.value = 0.95 * snReveal;
+        shockwaveUniforms.uOpacity.value = 0.92 * snReveal;
         emberMat.opacity = 0.95 * snReveal;
         if (snReveal > 0.01) {
           const emberAttr = emberGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -1472,28 +2028,31 @@ export default function HolographicBrain({
           }
         }
 
-        // Stage 5: Spinning Devouring Black Hole (z = -84)
+        // Overhaul 3: Clean Cinematic Gargantua Black Hole (z = -84)
         const bhReveal =
           THREE.MathUtils.smoothstep(p, 0.6, 0.7) *
           (1 - THREE.MathUtils.smoothstep(p, 0.83, 0.89));
-        const distBH = Math.abs(camZ - -84);
-        const bhScale = 1.0 + 1.6 * THREE.MathUtils.clamp(1 - distBH / 20, 0, 1);
-        devourBHGroup.scale.setScalar(bhScale);
-        devourBHPlaneMat.opacity = 0.96 * bhReveal;
-        accretionDiskUniforms.uTime.value = elapsed;
-        accretionDiskUniforms.uOpacity.value = 0.95 * bhReveal;
-        vortexMat.opacity = 0.95 * bhReveal;
-        if (bhReveal > 0.01) {
-          devourBHPlane.rotation.z += delta * 0.45;
+        devourBHGroup.visible = bhReveal > 0.005;
+        if (bhReveal > 0.005) {
+          const distBH = Math.abs(camZ - -84);
+          const bhScale = 0.85 + 1.35 * THREE.MathUtils.clamp(1 - distBH / 20, 0, 1);
+          devourBHGroup.scale.setScalar(bhScale);
+          lensingHaloPlane.quaternion.copy(camera.quaternion);
+          lensingHaloUniforms.uTime.value = elapsed;
+          lensingHaloUniforms.uOpacity.value = bhReveal;
+          accretionDiskUniforms.uTime.value = elapsed;
+          accretionDiskUniforms.uOpacity.value = 0.96 * bhReveal;
+          vortexMat.opacity = 0.85 * bhReveal;
+
           const vortexAttr = vortexGeo.getAttribute('position') as THREE.BufferAttribute;
           for (let i = 0; i < vortexCount; i++) {
             let r = vortexRadii[i];
-            r -= delta * (2.4 + (1 - Math.min(1, r / 7.5)) * 3.8);
-            if (r < 0.7) r = 7.4;
+            r -= delta * (2.0 + (1 - Math.min(1, r / 8.8)) * 3.2);
+            if (r < 2.05) r = 8.8;
             vortexRadii[i] = r;
-            vortexAngles[i] += delta * (1.8 + 4.2 / (r + 0.6));
+            vortexAngles[i] += delta * (1.4 + 3.4 / (r + 0.5));
             const a = vortexAngles[i];
-            vortexAttr.setXYZ(i, Math.cos(a) * r, Math.sin(a) * r * 0.45, vortexZOffsets[i]);
+            vortexAttr.setXYZ(i, Math.cos(a) * r, Math.sin(a) * r * 0.32, vortexZOffsets[i]);
           }
           vortexAttr.needsUpdate = true;
         }
@@ -1525,28 +2084,16 @@ export default function HolographicBrain({
           wormholeStageBoost = Math.max(wormholeStageBoost, whBurst * 0.42);
         }
 
-        // Stage 7: Cosmic Web Finale (z = -114..-126)
+        // Overhaul 5: Grand Finale 3D Cosmic Web (z = -114..-128)
         const webReveal = THREE.MathUtils.smoothstep(p, 0.85, 0.96);
-        webNodeMat.opacity = (0.78 + 0.18 * Math.sin(elapsed * 1.8)) * webReveal;
-        webLineMat.opacity = (0.42 + 0.14 * Math.sin(elapsed * 1.4)) * webReveal;
-        cosmicWebGroup.rotation.y = Math.sin(elapsed * 0.25) * 0.08;
-
-        // Black Hole: steady image with subtle floating sway + rotating golden accretion dust
-        blackHoleObj.group.position.y = blackHoleBaseY + Math.sin(elapsed * 0.4) * 0.12;
-        if (blackHoleObj.dustRing) {
-          blackHoleObj.dustRing.rotation.z += delta * 0.18;
-        }
-
-        // Spiral Galaxies: clean local Z-axis rotation
-        galaxyGoldObj.plane.rotation.z += delta * 0.12;
-        galaxyPurpleObj.plane.rotation.z += delta * 0.12;
-
-        // Nebula & Milky Way: very slow subtle drift
-        nebulaPinkObj.plane.rotation.z += delta * 0.01;
-        milkywayBlueObj.plane.rotation.z += delta * 0.01;
-
-        planetBlue.rotation.y += delta * 0.22;
-        planetAmber.rotation.y -= delta * 0.28;
+        webHazeUniforms.uTime.value = elapsed;
+        webHazeUniforms.uOpacity.value = webReveal;
+        webNodeUniforms.uTime.value = elapsed;
+        webNodeUniforms.uOpacity.value = webReveal;
+        filamentUniforms.uTime.value = elapsed;
+        filamentUniforms.uOpacity.value = webReveal;
+        cosmicWebGroup.rotation.y = currentLookYaw * 0.25 + Math.sin(elapsed * 0.22) * 0.06;
+        cosmicWebGroup.rotation.x = currentLookPitch * 0.18;
 
         // Infinite leapfrogging starfield chunks attached to camera.position.z
         const chunkLeadZ = Math.ceil((camera.position.z + 10) / starChunkSpan) * starChunkSpan;
@@ -1558,18 +2105,19 @@ export default function HolographicBrain({
         starChunkB.bright.rotation.z += delta * 0.006;
       }
 
-      // 4D Wormhole Tunnel around camera during active scroll travel (fades out cleanly at Cosmic Web finale)
+      // Overhaul 4: Celestial / Divine Hyperspace Travel Tunnel
       const finaleFadeOut = 1 - THREE.MathUtils.smoothstep(p, 0.91, 0.98);
       const activeWormhole =
         speedFactor > 0.03 || wormholeStageBoost > 0.05
-          ? Math.min(0.75, 0.25 + speedFactor * 0.4 + wormholeStageBoost)
+          ? Math.min(0.78, 0.24 + speedFactor * 0.42 + wormholeStageBoost)
           : 0;
       const targetWormholeOpacity = activeWormhole * finaleFadeOut;
       wormholeOpacity += (targetWormholeOpacity - wormholeOpacity) * 0.12;
       wormholeUniforms.uTime.value = elapsed;
-      wormholeUniforms.uOpacity.value = darkModeRef.current ? wormholeOpacity : wormholeOpacity * 0.45;
+      wormholeUniforms.uSpeed.value = speedFactor;
+      wormholeUniforms.uOpacity.value = darkModeRef.current ? wormholeOpacity : wormholeOpacity * 0.4;
       wormholeMesh.position.set(camera.position.x, camera.position.y, camera.position.z - 14);
-      wormholeMesh.rotation.z += delta * 0.35;
+      wormholeMesh.rotation.z += delta * (0.18 + speedFactor * 0.35);
 
       renderer.render(scene, camera);
     };
@@ -1578,10 +2126,9 @@ export default function HolographicBrain({
 
     return () => {
       cancelAnimationFrame(frameId);
-      window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('resize', onResize);
+      disposables.forEach((d) => d.dispose());
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
