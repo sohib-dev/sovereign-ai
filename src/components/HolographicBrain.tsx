@@ -49,11 +49,11 @@ export default function HolographicBrain({
     rootGroup.add(brainGroup);
 
     const blending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
-    // Dual-Tone Palette: Light Mode = Rose & Electric Violet; Dark Mode = Neon Cyan & Amber Gold
+    // Dual-Tone Palette: Light Mode = Rose & Emerald Teal; Dark Mode = Neon Cyan & Amber Gold
     const primaryHex = isDark ? "#22d3ee" : "#e11d48";
-    const secondaryHex = isDark ? "#f59e0b" : "#7c3aed";
+    const secondaryHex = isDark ? "#f59e0b" : "#059669";
     const tertiaryHex = isDark ? "#fbbf24" : "#fb7185";
-    const wireHex = isDark ? "#22d3ee" : "#a78bfa";
+    const wireHex = isDark ? "#22d3ee" : "#10b981";
 
     const primaryColor = new THREE.Color(primaryHex);
     const secondaryColor = new THREE.Color(secondaryHex);
