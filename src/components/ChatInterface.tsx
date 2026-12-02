@@ -1169,120 +1169,125 @@ Include:
       {/* ─── STAGE 1: Full-Screen 600vh Scrollable 4D Space Flight Intro ─────── */}
       {messages.length === 0 && welcomeStep === 1 && (
         <div
-          ref={scrollContainerRef}
-          className={`fixed inset-0 z-50 overflow-y-auto overflow-x-hidden animate-fade-in transition-colors duration-300 ${
+          className={`fixed inset-0 z-50 transition-colors duration-300 ${
             isDark
               ? "bg-[#05050a] text-white"
               : "bg-gradient-to-br from-[#fff5f7] via-[#f8fafc] to-[#eef6ff] text-slate-900"
           }`}
         >
-          <div className="relative w-full h-[600vh]">
-            <div className="sticky top-0 w-full h-screen flex flex-col items-center justify-end pb-14 sm:pb-16 p-6 text-center overflow-hidden">
-              {/* Full-screen 100vw x 100vh 3D Holographic Neural Brain & 4D Space Flight */}
-              <HolographicBrain
-                isDarkMode={isDark}
-                scrollProgressRef={scrollProgressRef}
-                scrollVelocityRef={scrollVelocityRef}
-              />
+          {/* Fixed viewport-locked 3D space canvas (never scrolls off-screen) */}
+          <HolographicBrain
+            isDarkMode={isDark}
+            scrollProgressRef={scrollProgressRef}
+            scrollVelocityRef={scrollVelocityRef}
+          />
 
-              {/* Top-Right Controls: Light / Dark Mode Toggle + Sticky Launch AI Quick Skip */}
-              <div className="fixed top-5 right-5 z-20 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playButtonPop();
-                    toggleTheme();
-                  }}
-                  className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-all cursor-pointer ${
-                    isDark
-                      ? "bg-white/10 hover:bg-white/15 border-amber-500/30 text-amber-300"
-                      : "bg-white/90 hover:bg-white border-slate-200 text-slate-700 shadow-sm"
-                  }`}
-                >
-                  {isDark ? (
-                    <>
-                      <Sun className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Light Mode</span>
-                    </>
-                  ) : (
-                    <>
-                      <Moon className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Dark Mode</span>
-                    </>
-                  )}
-                </button>
+          {/* Top-Right Controls: Light / Dark Mode Toggle + Sticky Launch AI Quick Skip */}
+          <div className="fixed top-5 right-5 z-20 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                playButtonPop();
+                toggleTheme();
+              }}
+              className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-all cursor-pointer ${
+                isDark
+                  ? "bg-white/10 hover:bg-white/15 border-amber-500/30 text-amber-300"
+                  : "bg-white/90 hover:bg-white border-slate-200 text-slate-700 shadow-sm"
+              }`}
+            >
+              {isDark ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Light Mode</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Dark Mode</span>
+                </>
+              )}
+            </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    playButtonPop();
-                    setWelcomeStep(2);
-                  }}
-                  className={`flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-full border backdrop-blur-md transition-all cursor-pointer hover:scale-[1.03] active:scale-[0.98] ${
-                    isDark
-                      ? "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-400/40 text-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.25)]"
-                      : "bg-rose-500/10 hover:bg-rose-500/20 border-rose-400/40 text-rose-700 shadow-sm"
-                  }`}
-                >
-                  <span>Launch AI</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
+            <button
+              type="button"
+              onClick={() => {
+                playButtonPop();
+                setWelcomeStep(2);
+              }}
+              className={`flex items-center gap-1.5 text-xs font-semibold px-3.5 py-1.5 rounded-full border backdrop-blur-md transition-all cursor-pointer hover:scale-[1.03] active:scale-[0.98] ${
+                isDark
+                  ? "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-400/40 text-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.25)]"
+                  : "bg-rose-500/10 hover:bg-rose-500/20 border-rose-400/40 text-rose-700 shadow-sm"
+              }`}
+            >
+              <span>Launch AI</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
-              <div
-                ref={welcomeCardRef}
-                className={`relative z-10 p-[1px] rounded-[28px] transition-colors duration-300 ${
-                  isDark
-                    ? "bg-gradient-to-br from-cyan-400/50 via-white/15 to-amber-400/45 shadow-[0_20px_60px_rgba(0,0,0,0.75)]"
-                    : "bg-gradient-to-br from-rose-400/50 via-white/80 to-sky-400/45 shadow-[0_20px_50px_rgba(37,99,235,0.14)]"
-                }`}
-              >
+          {/* Transparent 600vh Scroll Container above the fixed 3D canvas */}
+          <div
+            ref={scrollContainerRef}
+            className="fixed inset-0 z-10 overflow-y-auto overflow-x-hidden bg-transparent"
+          >
+            <div className="relative w-full h-[600vh] bg-transparent">
+              <div className="sticky top-0 w-full h-screen flex flex-col items-center justify-end pb-14 sm:pb-16 p-6 text-center bg-transparent pointer-events-none">
                 <div
-                  className={`relative overflow-hidden flex flex-col items-center px-8 py-7 rounded-[27px] backdrop-blur-2xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.22)] transition-colors ${
-                    isDark ? "bg-slate-950/40" : "bg-white/65"
+                  ref={welcomeCardRef}
+                  className={`relative z-10 pointer-events-auto p-[1px] rounded-[28px] transition-colors duration-300 ${
+                    isDark
+                      ? "bg-gradient-to-br from-cyan-400/50 via-white/15 to-amber-400/45 shadow-[0_20px_60px_rgba(0,0,0,0.75)]"
+                      : "bg-gradient-to-br from-rose-400/50 via-white/80 to-sky-400/45 shadow-[0_20px_50px_rgba(37,99,235,0.14)]"
                   }`}
                 >
-                  {/* Soft top inner glass reflection */}
-                  <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-white/15 to-transparent" />
+                  <div
+                    className={`relative overflow-hidden flex flex-col items-center px-8 py-7 rounded-[27px] backdrop-blur-2xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.22)] transition-colors ${
+                      isDark ? "bg-slate-950/40" : "bg-white/65"
+                    }`}
+                  >
+                    {/* Soft top inner glass reflection */}
+                    <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-white/15 to-transparent" />
 
-                  <h1
-                    className={`relative text-3xl sm:text-5xl font-extrabold tracking-tight mb-2.5 bg-clip-text text-transparent ${
-                      isDark
-                        ? "bg-gradient-to-b from-white via-white to-cyan-100"
-                        : "bg-gradient-to-b from-slate-900 via-slate-800 to-rose-700"
-                    }`}
-                  >
-                    Welcome to Sovereign AI
-                  </h1>
-                  <p
-                    className={`relative text-xs tracking-widest uppercase font-semibold mb-6 ${
-                      isDark ? "text-amber-300/95" : "text-rose-600/90"
-                    }`}
-                  >
-                    Created by Sohib • Autonomous Cognitive Execution Engine
-                  </p>
-
-                  <button
-                    type="button"
-                    onClick={() => setWelcomeStep(2)}
-                    className={`group relative inline-flex items-center justify-center rounded-full p-[1.5px] cursor-pointer transition-all duration-300 hover:scale-[1.03] active:scale-[0.98] ${
-                      isDark
-                        ? "bg-gradient-to-r from-cyan-400 via-indigo-400 to-amber-400 shadow-[0_0_28px_rgba(34,211,238,0.35)] hover:shadow-[0_0_38px_rgba(251,191,36,0.45)]"
-                        : "bg-gradient-to-r from-rose-500 via-fuchsia-500 to-indigo-500 shadow-[0_10px_28px_rgba(225,29,72,0.28)] hover:shadow-[0_14px_34px_rgba(225,29,72,0.38)]"
-                    }`}
-                  >
-                    <span
-                      className={`relative overflow-hidden inline-flex items-center gap-2.5 px-8 py-3.5 rounded-full text-sm font-semibold tracking-wide backdrop-blur-xl transition-colors ${
+                    <h1
+                      className={`relative text-3xl sm:text-5xl font-extrabold tracking-tight mb-2.5 bg-clip-text text-transparent ${
                         isDark
-                          ? "bg-slate-950/75 group-hover:bg-slate-900/60 text-white"
-                          : "bg-white/85 group-hover:bg-white text-slate-900"
+                          ? "bg-gradient-to-b from-white via-white to-cyan-100"
+                          : "bg-gradient-to-b from-slate-900 via-slate-800 to-rose-700"
                       }`}
                     >
-                      <span className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-[220%] transition-transform duration-700 bg-gradient-to-r from-transparent via-white/30 to-transparent skew-x-[-20deg]" />
-                      <span className="relative">Continue</span>
-                      <ArrowRight className="relative w-4 h-4 transition-transform duration-300 group-hover:translate-x-0.5" />
-                    </span>
-                  </button>
+                      Welcome to Sovereign AI
+                    </h1>
+                    <p
+                      className={`relative text-xs tracking-widest uppercase font-semibold mb-6 ${
+                        isDark ? "text-amber-300/95" : "text-rose-600/90"
+                      }`}
+                    >
+                      Created by Sohib • Autonomous Cognitive Execution Engine
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={() => setWelcomeStep(2)}
+                      className={`group relative inline-flex items-center justify-center rounded-full p-[1.5px] cursor-pointer transition-all duration-300 hover:scale-[1.03] active:scale-[0.98] ${
+                        isDark
+                          ? "bg-gradient-to-r from-cyan-400 via-indigo-400 to-amber-400 shadow-[0_0_28px_rgba(34,211,238,0.35)] hover:shadow-[0_0_38px_rgba(251,191,36,0.45)]"
+                          : "bg-gradient-to-r from-rose-500 via-fuchsia-500 to-indigo-500 shadow-[0_10px_28px_rgba(225,29,72,0.28)] hover:shadow-[0_14px_34px_rgba(225,29,72,0.38)]"
+                      }`}
+                    >
+                      <span
+                        className={`relative overflow-hidden inline-flex items-center gap-2.5 px-8 py-3.5 rounded-full text-sm font-semibold tracking-wide backdrop-blur-xl transition-colors ${
+                          isDark
+                            ? "bg-slate-950/75 group-hover:bg-slate-900/60 text-white"
+                            : "bg-white/85 group-hover:bg-white text-slate-900"
+                        }`}
+                      >
+                        <span className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-[220%] transition-transform duration-700 bg-gradient-to-r from-transparent via-white/30 to-transparent skew-x-[-20deg]" />
+                        <span className="relative">Continue</span>
+                        <ArrowRight className="relative w-4 h-4 transition-transform duration-300 group-hover:translate-x-0.5" />
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

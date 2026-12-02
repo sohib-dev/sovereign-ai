@@ -96,13 +96,17 @@ export default function HolographicBrain({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 180);
-    camera.position.set(0, 0.1, 4.8);
+    camera.position.set(0, 0, 4.5);
     camera.rotation.order = 'YXZ';
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.NoToneMapping;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
@@ -222,7 +226,7 @@ export default function HolographicBrain({
       return { group, plane, dustRing };
     };
 
-    // Brighter 4,500 Multi-Sized Background Stars across the dark canvas
+    // Infinite Starfield Groups (two leapfrogging 60-unit chunks attached to camera Z)
     const palette = [
       new THREE.Color('#ffffff'),
       new THREE.Color('#bae6fd'),
@@ -231,43 +235,52 @@ export default function HolographicBrain({
       new THREE.Color('#c4b5fd'),
     ];
 
-    const createStarLayer = (count: number, size: number, minBrightness: number) => {
-      const geo = new THREE.BufferGeometry();
-      const pos = new Float32Array(count * 3);
-      const col = new Float32Array(count * 3);
+    const starChunkSpan = 60;
+    const createStarChunk = (countFine: number, countBright: number) => {
+      const chunk = new THREE.Group();
+      const buildLayer = (count: number, size: number, minBrightness: number) => {
+        const geo = new THREE.BufferGeometry();
+        const pos = new Float32Array(count * 3);
+        const col = new Float32Array(count * 3);
 
-      for (let i = 0; i < count; i++) {
-        pos[i * 3] = (Math.random() - 0.5) * 64;
-        pos[i * 3 + 1] = (Math.random() - 0.5) * 38;
-        pos[i * 3 + 2] = -12 - Math.random() * 94;
+        for (let i = 0; i < count; i++) {
+          pos[i * 3] = (Math.random() - 0.5) * 68;
+          pos[i * 3 + 1] = (Math.random() - 0.5) * 42;
+          pos[i * 3 + 2] = -Math.random() * starChunkSpan;
 
-        const c = palette[Math.floor(Math.random() * palette.length)];
-        const brightness = minBrightness + Math.random() * (1 - minBrightness);
-        col[i * 3] = c.r * brightness;
-        col[i * 3 + 1] = c.g * brightness;
-        col[i * 3 + 2] = c.b * brightness;
-      }
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+          const c = palette[Math.floor(Math.random() * palette.length)];
+          const brightness = minBrightness + Math.random() * (1 - minBrightness);
+          col[i * 3] = c.r * brightness;
+          col[i * 3 + 1] = c.g * brightness;
+          col[i * 3 + 2] = c.b * brightness;
+        }
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
 
-      const pts = new THREE.Points(
-        geo,
-        new THREE.PointsMaterial({
-          size,
-          map: softDotTex,
-          vertexColors: true,
-          transparent: true,
-          opacity: 0.98,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        })
-      );
-      spaceGroup.add(pts);
-      return pts;
+        return new THREE.Points(
+          geo,
+          new THREE.PointsMaterial({
+            size,
+            map: softDotTex,
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.98,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+      };
+
+      const fine = buildLayer(countFine, 0.16, 0.45);
+      const bright = buildLayer(countBright, 0.28, 0.7);
+      chunk.add(fine);
+      chunk.add(bright);
+      spaceGroup.add(chunk);
+      return { chunk, fine, bright };
     };
 
-    const starFieldFine = createStarLayer(3200, 0.15, 0.45);
-    const starFieldBright = createStarLayer(1300, 0.28, 0.7);
+    const starChunkA = createStarChunk(1800, 700);
+    const starChunkB = createStarChunk(1800, 700);
 
     // Top-Left (z = -18): Large Crisp Black Hole + 300 Golden Accretion-Disk Particles
     const blackHoleObj = createSpaceObject({
@@ -418,13 +431,13 @@ export default function HolographicBrain({
       return { group, plane, mat, dust, dustMat };
     };
 
-    // Stage 2 (16% -> 34%): Golden Spiral Galaxy on the left at z = -22
+    // Stage 2 (16% -> 34%): Golden Spiral Galaxy on the left at z = -18 (fixed in world space)
     const flightGoldGalaxy = createFlightGalaxy({
       url: '/space/galaxy-gold.jpg',
       size: 7.8,
       x: -5.2,
       y: 0.2,
-      z: -22,
+      z: -18,
       tiltX: 0.85,
       tiltY: 0.28,
       tiltZ: 0.2,
@@ -432,13 +445,13 @@ export default function HolographicBrain({
       dustColor2: '#f59e0b',
     });
 
-    // Stage 3 (34% -> 52%): Blue Spiral Galaxy on the right at z = -44
+    // Stage 3 (34% -> 52%): Blue Spiral Galaxy on the right at z = -36 (fixed in world space)
     const flightBlueGalaxy = createFlightGalaxy({
       url: '/space/milkyway-blue.jpg',
       size: 8.6,
       x: 5.4,
       y: -0.1,
-      z: -44,
+      z: -36,
       tiltX: 0.82,
       tiltY: -0.32,
       tiltZ: -0.25,
@@ -504,7 +517,7 @@ export default function HolographicBrain({
     // 2. FOREGROUND 3D HOLOGRAPHIC ORB (SMOOTH VOLUMETRIC ENERGY CORE)
     // =========================================================================
     const orbGroup = new THREE.Group();
-    orbGroup.position.set(0, 0.45, 0);
+    orbGroup.position.set(0, 0.55, 0);
     scene.add(orbGroup);
 
     // Smooth Volumetric Energy Core (High-segment Sphere + GLSL Fresnel & Plasma Shader)
@@ -950,52 +963,54 @@ export default function HolographicBrain({
 
       // 3D Flight Path: Stage 1 (0->16% dive under orb), Stage 2 (16->34% Golden Galaxy), Stage 3 (34->52% Blue Galaxy), 52->100% Deep Space
       let camX = 0;
-      let camY = 0.1;
-      let camZ = 4.8;
+      let camY = 0;
+      let camZ = 4.5;
       let flightYaw = 0;
+      let flightPitch = 0;
       let flightRoll = 0;
 
       if (p <= 0.16) {
         const t1 = THREE.MathUtils.smoothstep(p, 0, 0.16);
-        camZ = 4.8 - t1 * 9.3; // 4.8 -> -4.5 (cleanly past z=0)
-        camY = 0.1 * (1 - t1) + Math.sin(t1 * Math.PI) * -1.55; // Dips down to ~ -1.45 under the orb, then levels to 0
+        camZ = 4.5 - t1 * 6.5; // 4.5 -> -2.0 (cleanly dives underneath orb at z=0)
+        camY = -1.35 * t1; // 0 -> -1.35
+        flightPitch = Math.sin(t1 * Math.PI) * 0.14; // Subtle upward glance as orb passes overhead
       } else if (p <= 0.34) {
         const t2 = THREE.MathUtils.smoothstep(p, 0.16, 0.34);
-        camZ = -4.5 - t2 * 21.5; // -4.5 -> -26.0
-        camX = -2.4 * Math.sin(t2 * Math.PI); // Banks left toward Golden Galaxy
-        camY = 0.12 * Math.sin(t2 * Math.PI);
+        camZ = -2.0 - t2 * 20.0; // -2.0 -> -22.0
+        camX = -2.4 * Math.sin(t2 * Math.PI); // Banks left toward Golden Galaxy (z = -18)
+        camY = -1.35 * (1 - t2); // Smoothly levels back from -1.35 to 0
         flightYaw = Math.sin(t2 * Math.PI) * 0.16;
         flightRoll = Math.sin(t2 * Math.PI) * 0.055;
       } else if (p <= 0.52) {
         const t3 = THREE.MathUtils.smoothstep(p, 0.34, 0.52);
-        camZ = -26.0 - t3 * 22.0; // -26.0 -> -48.0
-        camX = 2.6 * Math.sin(t3 * Math.PI); // Banks right toward Blue Galaxy
+        camZ = -22.0 - t3 * 18.0; // -22.0 -> -40.0
+        camX = 2.6 * Math.sin(t3 * Math.PI); // Banks right toward Blue Galaxy (z = -36)
         camY = -0.08 * Math.sin(t3 * Math.PI);
         flightYaw = -Math.sin(t3 * Math.PI) * 0.16;
         flightRoll = -Math.sin(t3 * Math.PI) * 0.055;
       } else {
         const t4 = THREE.MathUtils.smoothstep(p, 0.52, 1.0);
-        camZ = -48.0 - t4 * 47.0; // -48.0 -> -95.0 (deep starfield ready for Part 2)
+        camZ = -40.0 - t4 * 55.0; // -40.0 -> -95.0 (deep starfield ready for Part 2)
       }
 
       // Subtle 0% parallax drift blends smoothly out as flight starts
       const idleParallaxWeight = 1 - THREE.MathUtils.smoothstep(p, 0, 0.05);
-      const idleDriftX = darkModeRef.current ? Math.sin(elapsed * 0.35) * 0.35 * idleParallaxWeight : 0;
-      const idleDriftY = darkModeRef.current ? Math.cos(elapsed * 0.25) * 0.2 * idleParallaxWeight : 0;
+      const idleDriftX = darkModeRef.current ? Math.sin(elapsed * 0.35) * 0.25 * idleParallaxWeight : 0;
+      const idleDriftY = darkModeRef.current ? Math.cos(elapsed * 0.25) * 0.15 * idleParallaxWeight : 0;
 
       camera.position.set(camX + breathX + idleDriftX, camY + breathY + idleDriftY, camZ);
 
       currentLookYaw += (targetLookYaw - currentLookYaw) * 0.08;
       currentLookPitch += (targetLookPitch - currentLookPitch) * 0.08;
       camera.rotation.y = flightYaw + currentLookYaw;
-      camera.rotation.x = currentLookPitch;
+      camera.rotation.x = flightPitch + currentLookPitch;
       camera.rotation.z = flightRoll;
 
-      // Dynamic proximity scaling & fade-in for Stage 2 & Stage 3 Fly-By Galaxies
+      // Dynamic proximity scaling & fade-in for Stage 2 & Stage 3 Fly-By Galaxies (fixed in world space)
       flightGroup.visible = darkModeRef.current;
       if (darkModeRef.current) {
         const goldReveal = THREE.MathUtils.smoothstep(p, 0.06, 0.15);
-        const distGold = Math.abs(camZ - -22);
+        const distGold = Math.abs(camZ - -18);
         const goldScale = 1.0 + 1.3 * THREE.MathUtils.clamp(1 - distGold / 18, 0, 1);
         flightGoldGalaxy.group.scale.setScalar(goldScale);
         flightGoldGalaxy.mat.opacity = 0.92 * goldReveal;
@@ -1003,8 +1018,8 @@ export default function HolographicBrain({
         flightGoldGalaxy.plane.rotation.z += delta * 0.14;
         flightGoldGalaxy.dust.rotation.z += delta * 0.18;
 
-        const blueReveal = THREE.MathUtils.smoothstep(p, 0.24, 0.34);
-        const distBlue = Math.abs(camZ - -44);
+        const blueReveal = THREE.MathUtils.smoothstep(p, 0.22, 0.32);
+        const distBlue = Math.abs(camZ - -36);
         const blueScale = 1.0 + 1.4 * THREE.MathUtils.clamp(1 - distBlue / 20, 0, 1);
         flightBlueGalaxy.group.scale.setScalar(blueScale);
         flightBlueGalaxy.mat.opacity = 0.92 * blueReveal;
@@ -1028,8 +1043,15 @@ export default function HolographicBrain({
 
         planetBlue.rotation.y += delta * 0.22;
         planetAmber.rotation.y -= delta * 0.28;
-        starFieldFine.rotation.z += delta * 0.004;
-        starFieldBright.rotation.z += delta * 0.006;
+
+        // Infinite leapfrogging starfield chunks attached to camera.position.z
+        const chunkLeadZ = Math.ceil((camera.position.z + 10) / starChunkSpan) * starChunkSpan;
+        starChunkA.chunk.position.z = chunkLeadZ;
+        starChunkB.chunk.position.z = chunkLeadZ - starChunkSpan;
+        starChunkA.fine.rotation.z += delta * 0.004;
+        starChunkA.bright.rotation.z += delta * 0.006;
+        starChunkB.fine.rotation.z += delta * 0.004;
+        starChunkB.bright.rotation.z += delta * 0.006;
       }
 
       // 4D Wormhole Tunnel around camera during active scroll travel
@@ -1062,15 +1084,13 @@ export default function HolographicBrain({
     <>
       <div
         ref={mountRef}
-        className="fixed inset-0 w-full h-full pointer-events-auto"
-        style={{ zIndex: 0 }}
+        className="fixed inset-0 w-screen h-screen pointer-events-none z-0"
       />
       {/* Subtle First-Person Peripheral Eye-Visor Vignette Overlay */}
       <div
         aria-hidden="true"
-        className="fixed inset-0 pointer-events-none"
+        className="fixed inset-0 w-screen h-screen pointer-events-none z-[1]"
         style={{
-          zIndex: 1,
           background: isDarkMode
             ? 'radial-gradient(ellipse at center, transparent 54%, rgba(2, 6, 23, 0.42) 82%, rgba(0, 0, 0, 0.78) 100%)'
             : 'radial-gradient(ellipse at center, transparent 60%, rgba(15, 23, 42, 0.08) 88%, rgba(15, 23, 42, 0.22) 100%)',
