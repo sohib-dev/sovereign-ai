@@ -164,6 +164,7 @@ export default function ChatInterface() {
   const [welcomeStep, setWelcomeStep] = useState<1 | 2 | 3>(1);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const welcomeCardRef = useRef<HTMLDivElement>(null);
+  const finalePortalRef = useRef<HTMLDivElement>(null);
   const scrollProgressRef = useRef<number>(0);
   const scrollVelocityRef = useRef<number>(0);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -262,6 +263,20 @@ export default function ChatInterface() {
         card.style.opacity = String(fade);
         card.style.transform = `translateY(${(1 - fade) * -28}px) scale(${0.96 + fade * 0.04})`;
         card.style.pointerEvents = fade < 0.05 ? "none" : "auto";
+      }
+
+      const portal = finalePortalRef.current;
+      if (portal) {
+        // Fade in Finale Workspace Portal card smoothly as scrollProgress goes from 0.92 to 1.0
+        const portalFade =
+          dampedProgress <= 0.92
+            ? 0
+            : dampedProgress >= 1.0
+              ? 1
+              : (dampedProgress - 0.92) / 0.08;
+        portal.style.opacity = String(portalFade);
+        portal.style.transform = `translateY(${(1 - portalFade) * 24}px) scale(${0.95 + portalFade * 0.05})`;
+        portal.style.pointerEvents = portalFade > 0.1 ? "auto" : "none";
       }
     };
 
@@ -1226,13 +1241,62 @@ Include:
             </button>
           </div>
 
-          {/* Transparent 600vh Scroll Container above the fixed 3D canvas */}
+          {/* Transparent 800vh Scroll Container above the fixed 3D canvas */}
           <div
             ref={scrollContainerRef}
             className="fixed inset-0 z-10 overflow-y-auto overflow-x-hidden bg-transparent"
           >
-            <div className="relative w-full h-[600vh] bg-transparent">
+            <div className="relative w-full h-[800vh] bg-transparent">
               <div className="sticky top-0 w-full h-screen flex flex-col items-center justify-end pb-14 sm:pb-16 p-6 text-center bg-transparent pointer-events-none">
+                {/* Stage 7 (92% -> 100%) Finale Workspace Portal Card */}
+                <div
+                  ref={finalePortalRef}
+                  style={{ opacity: 0, pointerEvents: "none" }}
+                  className={`absolute inset-x-0 bottom-14 sm:bottom-16 mx-auto w-[min(92vw,520px)] z-20 p-7 sm:p-8 rounded-3xl backdrop-blur-2xl border transition-colors ${
+                    isDark
+                      ? "bg-slate-950/45 border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)]"
+                      : "bg-white/75 border-slate-200/80 shadow-[0_20px_50px_rgba(37,99,235,0.16)]"
+                  }`}
+                >
+                  <p
+                    className={`text-[11px] uppercase tracking-[0.26em] font-semibold mb-2 ${
+                      isDark ? "text-cyan-300" : "text-rose-600"
+                    }`}
+                  >
+                    Neural Cosmic Web Synchronized
+                  </p>
+                  <h2
+                    className={`text-2xl sm:text-3xl font-extrabold tracking-tight mb-5 ${
+                      isDark ? "text-white" : "text-slate-900"
+                    }`}
+                  >
+                    Sovereign Cognitive Core Ready
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playButtonPop();
+                      setWelcomeStep(2);
+                    }}
+                    className={`group relative inline-flex items-center justify-center rounded-full p-[1.5px] cursor-pointer transition-all duration-300 hover:scale-[1.03] active:scale-[0.98] ${
+                      isDark
+                        ? "bg-gradient-to-r from-cyan-400 via-violet-400 to-amber-400 shadow-[0_0_28px_rgba(34,211,238,0.4)]"
+                        : "bg-gradient-to-r from-rose-500 via-fuchsia-500 to-indigo-500 shadow-[0_10px_28px_rgba(225,29,72,0.3)]"
+                    }`}
+                  >
+                    <span
+                      className={`inline-flex items-center gap-2.5 px-8 py-3.5 rounded-full text-sm font-semibold tracking-wide backdrop-blur-xl transition-colors ${
+                        isDark
+                          ? "bg-slate-950/80 group-hover:bg-slate-900/65 text-white"
+                          : "bg-white/90 group-hover:bg-white text-slate-900"
+                      }`}
+                    >
+                      <span>Enter Sovereign Workspace</span>
+                      <ArrowRight className="w-4 h-4 transition-transform duration-300 group-hover:translate-x-0.5" />
+                    </span>
+                  </button>
+                </div>
+
                 <div
                   ref={welcomeCardRef}
                   className={`relative z-10 pointer-events-auto p-[1px] rounded-[28px] transition-colors duration-300 ${

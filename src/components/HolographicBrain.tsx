@@ -459,6 +459,394 @@ export default function HolographicBrain({
       dustColor2: '#38bdf8',
     });
 
+    // ─── Stage 4 (52% -> 68%): Volumetric 3D Supernova Remnant (z = -62) ─────
+    const supernovaGroup = new THREE.Group();
+    supernovaGroup.position.set(0, 0, -62);
+    flightGroup.add(supernovaGroup);
+
+    const nebulaPinkTex = textureLoader.load('/space/nebula-pink.jpg');
+    nebulaPinkTex.colorSpace = THREE.SRGBColorSpace;
+
+    const snLayerConfigs = [
+      { color: '#ec4899', size: 15, rx: 0.35, ry: 0.2, rz: 0.1, z: 0, baseOpacity: 0.78 },
+      { color: '#fb923c', size: 13.5, rx: -0.42, ry: 0.48, rz: 0.7, z: -1.4, baseOpacity: 0.72 },
+      { color: '#fde047', size: 11, rx: 0.55, ry: -0.35, rz: 1.3, z: 1.2, baseOpacity: 0.65 },
+    ];
+    const snLayers = snLayerConfigs.map((cfg) => {
+      const mat = new THREE.MeshBasicMaterial({
+        map: nebulaPinkTex,
+        alphaMap: spaceAlphaMap,
+        color: new THREE.Color(cfg.color),
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(cfg.size, cfg.size), mat);
+      mesh.rotation.set(cfg.rx, cfg.ry, cfg.rz);
+      mesh.position.z = cfg.z;
+      supernovaGroup.add(mesh);
+      return { mesh, mat, baseOpacity: cfg.baseOpacity };
+    });
+
+    const shockwaveUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    };
+    const shockwaveMat = new THREE.ShaderMaterial({
+      uniforms: shockwaveUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          if (uOpacity <= 0.005) discard;
+          vec2 p = (vUv - 0.5) * 2.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float wave1 = exp(-pow((r - fract(uTime * 0.35) * 0.92) * 14.0, 2.0));
+          float wave2 = exp(-pow((r - fract(uTime * 0.35 + 0.5) * 0.92) * 12.0, 2.0));
+          float coreGlow = exp(-r * 3.8) * 0.85;
+          float edgeFade = smoothstep(1.0, 0.72, r);
+          vec3 col = mix(vec3(1.0, 0.28, 0.65), vec3(1.0, 0.82, 0.3), wave1 + coreGlow)
+                   + vec3(1.0, 0.52, 0.15) * wave2;
+          float alpha = (wave1 * 0.9 + wave2 * 0.7 + coreGlow) * edgeFade * uOpacity;
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    const snShockwave = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), shockwaveMat);
+    supernovaGroup.add(snShockwave);
+
+    const emberCount = 460;
+    const emberGeo = new THREE.BufferGeometry();
+    const emberPos = new Float32Array(emberCount * 3);
+    const emberCol = new Float32Array(emberCount * 3);
+    const emberDirs = new Float32Array(emberCount * 3);
+    const emberRadii = new Float32Array(emberCount);
+    const emberPalette = [new THREE.Color('#ec4899'), new THREE.Color('#fb923c'), new THREE.Color('#fde047')];
+
+    for (let i = 0; i < emberCount; i++) {
+      const phi = Math.acos(2 * Math.random() - 1);
+      const theta = Math.random() * Math.PI * 2;
+      const dx = Math.sin(phi) * Math.cos(theta);
+      const dy = Math.sin(phi) * Math.sin(theta);
+      const dz = Math.cos(phi);
+      const r = 1.2 + Math.random() * 8.5;
+      emberDirs[i * 3] = dx;
+      emberDirs[i * 3 + 1] = dy;
+      emberDirs[i * 3 + 2] = dz;
+      emberRadii[i] = r;
+      emberPos[i * 3] = dx * r;
+      emberPos[i * 3 + 1] = dy * r;
+      emberPos[i * 3 + 2] = dz * r;
+      const c = emberPalette[i % emberPalette.length];
+      emberCol[i * 3] = c.r;
+      emberCol[i * 3 + 1] = c.g;
+      emberCol[i * 3 + 2] = c.b;
+    }
+    emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
+    emberGeo.setAttribute('color', new THREE.BufferAttribute(emberCol, 3));
+    const emberMat = new THREE.PointsMaterial({
+      size: 0.22,
+      map: softDotTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const snEmbers = new THREE.Points(emberGeo, emberMat);
+    supernovaGroup.add(snEmbers);
+
+    // ─── Stage 5 (68% -> 82%): Spinning Devouring Black Hole (z = -84) ───────
+    const devourBHGroup = new THREE.Group();
+    devourBHGroup.position.set(0.4, 0.1, -84);
+    flightGroup.add(devourBHGroup);
+
+    const blackHoleTex = textureLoader.load('/space/blackhole.jpg');
+    blackHoleTex.colorSpace = THREE.SRGBColorSpace;
+    const devourBHPlaneMat = new THREE.MeshBasicMaterial({
+      map: blackHoleTex,
+      alphaMap: spaceAlphaMap,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const devourBHPlane = new THREE.Mesh(new THREE.PlaneGeometry(11, 11), devourBHPlaneMat);
+    devourBHGroup.add(devourBHPlane);
+
+    const accretionDiskUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    };
+    const accretionDiskMat = new THREE.ShaderMaterial({
+      uniforms: accretionDiskUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vPos;
+        void main() {
+          vUv = uv;
+          vPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vPos;
+        void main() {
+          if (uOpacity <= 0.005) discard;
+          float r = length(vPos.xy);
+          float normR = clamp((r - 1.6) / 5.6, 0.0, 1.0);
+          float angle = atan(vPos.y, vPos.x);
+          float keplerSpin = angle + uTime * (3.2 - normR * 1.8) + normR * 6.0;
+          float streaks = 0.55 + 0.45 * sin(keplerSpin * 6.0) * cos(normR * 18.0 - uTime * 3.0);
+          float radialFade = smoothstep(0.0, 0.14, normR) * smoothstep(1.0, 0.42, normR);
+          vec3 hotInner = vec3(1.0, 0.94, 0.78);
+          vec3 midGold = vec3(1.0, 0.58, 0.12);
+          vec3 outerViolet = vec3(0.65, 0.25, 0.95);
+          vec3 col = mix(hotInner, midGold, smoothstep(0.0, 0.45, normR));
+          col = mix(col, outerViolet, smoothstep(0.45, 1.0, normR));
+          gl_FragColor = vec4(col * streaks * 1.35, radialFade * streaks * uOpacity);
+        }
+      `,
+    });
+    const accretionDiskMesh = new THREE.Mesh(
+      new THREE.RingGeometry(1.6, 7.2, 72, 4),
+      accretionDiskMat
+    );
+    accretionDiskMesh.rotation.set(1.22, -0.2, 0.15);
+    devourBHGroup.add(accretionDiskMesh);
+
+    const vortexCount = 420;
+    const vortexGeo = new THREE.BufferGeometry();
+    const vortexPos = new Float32Array(vortexCount * 3);
+    const vortexCol = new Float32Array(vortexCount * 3);
+    const vortexAngles = new Float32Array(vortexCount);
+    const vortexRadii = new Float32Array(vortexCount);
+    const vortexZOffsets = new Float32Array(vortexCount);
+
+    for (let i = 0; i < vortexCount; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = 0.9 + Math.random() * 6.6;
+      const zOff = (Math.random() - 0.5) * 1.2;
+      vortexAngles[i] = ang;
+      vortexRadii[i] = r;
+      vortexZOffsets[i] = zOff;
+      vortexPos[i * 3] = Math.cos(ang) * r;
+      vortexPos[i * 3 + 1] = Math.sin(ang) * r * 0.45;
+      vortexPos[i * 3 + 2] = zOff;
+      const c = i % 3 === 0 ? new THREE.Color('#fde68a') : i % 3 === 1 ? new THREE.Color('#fb923c') : new THREE.Color('#c084fc');
+      vortexCol[i * 3] = c.r;
+      vortexCol[i * 3 + 1] = c.g;
+      vortexCol[i * 3 + 2] = c.b;
+    }
+    vortexGeo.setAttribute('position', new THREE.BufferAttribute(vortexPos, 3));
+    vortexGeo.setAttribute('color', new THREE.BufferAttribute(vortexCol, 3));
+    const vortexMat = new THREE.PointsMaterial({
+      size: 0.18,
+      map: softDotTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const vortexPoints = new THREE.Points(vortexGeo, vortexMat);
+    vortexPoints.rotation.set(0.32, -0.18, 0.1);
+    devourBHGroup.add(vortexPoints);
+
+    // ─── Stage 6 (82% -> 91%): White Hole Burst (z = -98) ────────────────────
+    const whiteHoleGroup = new THREE.Group();
+    whiteHoleGroup.position.set(0, 0, -98);
+    flightGroup.add(whiteHoleGroup);
+
+    const whiteHoleUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uBurst: { value: 0 },
+    };
+    const whiteHoleMat = new THREE.ShaderMaterial({
+      uniforms: whiteHoleUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        uniform float uBurst;
+        varying vec2 vUv;
+        void main() {
+          if (uOpacity <= 0.005) discard;
+          vec2 p = (vUv - 0.5) * 2.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float angle = atan(p.y, p.x);
+          float rays = 0.72 + 0.28 * sin(angle * 12.0 - uTime * 3.5) * cos(angle * 7.0 + uTime * 2.2);
+          float core = exp(-r * (5.2 - uBurst * 2.2));
+          float halo = exp(-r * 2.4) * rays;
+          float edgeFade = smoothstep(1.0, 0.55, r);
+          vec3 col = vec3(1.0, 0.99, 0.94) * core * (1.4 + uBurst * 0.9)
+                   + vec3(1.0, 0.88, 0.55) * halo * 0.85
+                   + vec3(0.45, 0.95, 1.0) * exp(-r * 3.2) * 0.35;
+          float alpha = clamp((core + halo * 0.8) * edgeFade * uOpacity, 0.0, 1.0);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    const whiteHoleMesh = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), whiteHoleMat);
+    whiteHoleGroup.add(whiteHoleMesh);
+
+    const whStreamCount = 420;
+    const whGeo = new THREE.BufferGeometry();
+    const whPos = new Float32Array(whStreamCount * 3);
+    const whCol = new Float32Array(whStreamCount * 3);
+    const whDirs = new Float32Array(whStreamCount * 3);
+    const whRadii = new Float32Array(whStreamCount);
+    for (let i = 0; i < whStreamCount; i++) {
+      const phi = Math.acos(2 * Math.random() - 1);
+      const theta = Math.random() * Math.PI * 2;
+      const dx = Math.sin(phi) * Math.cos(theta);
+      const dy = Math.sin(phi) * Math.sin(theta);
+      const dz = Math.cos(phi);
+      const r = 0.3 + Math.random() * 11.0;
+      whDirs[i * 3] = dx;
+      whDirs[i * 3 + 1] = dy;
+      whDirs[i * 3 + 2] = dz;
+      whRadii[i] = r;
+      whPos[i * 3] = dx * r;
+      whPos[i * 3 + 1] = dy * r;
+      whPos[i * 3 + 2] = dz * r;
+      const c = i % 3 === 0 ? new THREE.Color('#ffffff') : i % 3 === 1 ? new THREE.Color('#fde68a') : new THREE.Color('#67e8f9');
+      whCol[i * 3] = c.r;
+      whCol[i * 3 + 1] = c.g;
+      whCol[i * 3 + 2] = c.b;
+    }
+    whGeo.setAttribute('position', new THREE.BufferAttribute(whPos, 3));
+    whGeo.setAttribute('color', new THREE.BufferAttribute(whCol, 3));
+    const whStreamMat = new THREE.PointsMaterial({
+      size: 0.2,
+      map: softDotTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const whStreamPoints = new THREE.Points(whGeo, whStreamMat);
+    whiteHoleGroup.add(whStreamPoints);
+
+    // ─── Stage 7 (91% -> 100%): Vast 3D Cosmic Web Finale (z = -114..-126) ────
+    const cosmicWebGroup = new THREE.Group();
+    cosmicWebGroup.position.set(0, 0.2, -118);
+    flightGroup.add(cosmicWebGroup);
+
+    const webNodeCount = 96;
+    const webNodes: THREE.Vector3[] = [];
+    const webNodePos = new Float32Array(webNodeCount * 3);
+    const webNodeCol = new Float32Array(webNodeCount * 3);
+    const webPalette = [
+      new THREE.Color('#00f5ff'),
+      new THREE.Color('#a855f7'),
+      new THREE.Color('#fbbf24'),
+    ];
+
+    for (let i = 0; i < webNodeCount; i++) {
+      // Sculpted universe-scale dual-lobe neural brain cosmic web
+      const side = i % 2 === 0 ? -1 : 1;
+      const u = Math.random() * Math.PI * 2;
+      const v = Math.acos(2 * Math.random() - 1);
+      const rad = 2.8 + Math.random() * 7.8;
+      const x = (Math.abs(Math.sin(v) * Math.cos(u)) * 0.85 + 0.14) * side * rad * 1.15;
+      const y = Math.cos(v) * rad * 0.72;
+      const z = Math.sin(v) * Math.sin(u) * rad * 0.95;
+
+      webNodes.push(new THREE.Vector3(x, y, z));
+      webNodePos[i * 3] = x;
+      webNodePos[i * 3 + 1] = y;
+      webNodePos[i * 3 + 2] = z;
+
+      const c = webPalette[i % webPalette.length];
+      webNodeCol[i * 3] = c.r;
+      webNodeCol[i * 3 + 1] = c.g;
+      webNodeCol[i * 3 + 2] = c.b;
+    }
+
+    const webNodeGeo = new THREE.BufferGeometry();
+    webNodeGeo.setAttribute('position', new THREE.BufferAttribute(webNodePos, 3));
+    webNodeGeo.setAttribute('color', new THREE.BufferAttribute(webNodeCol, 3));
+    const webNodeMat = new THREE.PointsMaterial({
+      size: 0.42,
+      map: softDotTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const cosmicWebNodes = new THREE.Points(webNodeGeo, webNodeMat);
+    cosmicWebGroup.add(cosmicWebNodes);
+
+    const filamentPositions: number[] = [];
+    const filamentColors: number[] = [];
+    for (let i = 0; i < webNodeCount; i++) {
+      for (let j = i + 1; j < webNodeCount; j++) {
+        if (webNodes[i].distanceTo(webNodes[j]) < 5.1) {
+          filamentPositions.push(
+            webNodes[i].x,
+            webNodes[i].y,
+            webNodes[i].z,
+            webNodes[j].x,
+            webNodes[j].y,
+            webNodes[j].z
+          );
+          const c1 = webPalette[i % webPalette.length];
+          const c2 = webPalette[j % webPalette.length];
+          filamentColors.push(c1.r, c1.g, c1.b, c2.r, c2.g, c2.b);
+        }
+      }
+    }
+    const webLineGeo = new THREE.BufferGeometry();
+    webLineGeo.setAttribute('position', new THREE.Float32BufferAttribute(filamentPositions, 3));
+    webLineGeo.setAttribute('color', new THREE.Float32BufferAttribute(filamentColors, 3));
+    const webLineMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const cosmicWebFilaments = new THREE.LineSegments(webLineGeo, webLineMat);
+    cosmicWebGroup.add(cosmicWebFilaments);
+
     // 4D Wormhole Tunnel (open-ended cylinder along Z-axis around the camera)
     const wormholeGeo = new THREE.CylinderGeometry(7.5, 7.5, 48, 48, 24, true);
     wormholeGeo.rotateX(Math.PI / 2);
@@ -961,7 +1349,10 @@ export default function HolographicBrain({
       const breathX = Math.cos(elapsed * 0.55) * 0.025;
       const breathY = Math.sin(elapsed * 1.1) * 0.035;
 
-      // 3D Flight Path: Stage 1 (0->16% dive under orb), Stage 2 (16->34% Golden Galaxy), Stage 3 (34->52% Blue Galaxy), 52->100% Deep Space
+      // 3D Flight Path:
+      // Stage 1 (0->16% dive under orb), Stage 2 (16->34% Golden Galaxy), Stage 3 (34->52% Blue Galaxy),
+      // Stage 4 (52->68% Supernova z=-62), Stage 5 (68->82% Black Hole z=-84),
+      // Stage 6 (82->91% White Hole z=-98), Stage 7 (91->100% Cosmic Web Finale z=-110)
       let camX = 0;
       let camY = 0;
       let camZ = 4.5;
@@ -973,12 +1364,12 @@ export default function HolographicBrain({
         const t1 = THREE.MathUtils.smoothstep(p, 0, 0.16);
         camZ = 4.5 - t1 * 6.5; // 4.5 -> -2.0 (cleanly dives underneath orb at z=0)
         camY = -1.35 * t1; // 0 -> -1.35
-        flightPitch = Math.sin(t1 * Math.PI) * 0.14; // Subtle upward glance as orb passes overhead
+        flightPitch = Math.sin(t1 * Math.PI) * 0.14;
       } else if (p <= 0.34) {
         const t2 = THREE.MathUtils.smoothstep(p, 0.16, 0.34);
         camZ = -2.0 - t2 * 20.0; // -2.0 -> -22.0
         camX = -2.4 * Math.sin(t2 * Math.PI); // Banks left toward Golden Galaxy (z = -18)
-        camY = -1.35 * (1 - t2); // Smoothly levels back from -1.35 to 0
+        camY = -1.35 * (1 - t2);
         flightYaw = Math.sin(t2 * Math.PI) * 0.16;
         flightRoll = Math.sin(t2 * Math.PI) * 0.055;
       } else if (p <= 0.52) {
@@ -988,9 +1379,28 @@ export default function HolographicBrain({
         camY = -0.08 * Math.sin(t3 * Math.PI);
         flightYaw = -Math.sin(t3 * Math.PI) * 0.16;
         flightRoll = -Math.sin(t3 * Math.PI) * 0.055;
+      } else if (p <= 0.68) {
+        const t4 = THREE.MathUtils.smoothstep(p, 0.52, 0.68);
+        camZ = -40.0 - t4 * 29.0; // -40.0 -> -69.0 (directly through Supernova at z = -62)
+        camX = Math.sin(t4 * Math.PI) * 0.55;
+        camY = Math.cos(t4 * Math.PI) * 0.22;
+        flightRoll = Math.sin(t4 * Math.PI) * 0.04;
+      } else if (p <= 0.82) {
+        const t5 = THREE.MathUtils.smoothstep(p, 0.68, 0.82);
+        camZ = -69.0 - t5 * 19.0; // -69.0 -> -88.0 (past/into Black Hole at z = -84)
+        camX = 0.4 * Math.sin(t5 * Math.PI);
+        camY = 0.15 * Math.sin(t5 * Math.PI);
+        flightYaw = -Math.sin(t5 * Math.PI) * 0.08;
+        flightRoll = Math.sin(t5 * Math.PI) * 0.07;
+      } else if (p <= 0.91) {
+        const t6 = THREE.MathUtils.smoothstep(p, 0.82, 0.91);
+        camZ = -88.0 - t6 * 14.0; // -88.0 -> -102.0 (through White Hole Burst at z = -98)
+        camX = -0.25 * Math.sin(t6 * Math.PI);
+        camY = 0;
       } else {
-        const t4 = THREE.MathUtils.smoothstep(p, 0.52, 1.0);
-        camZ = -40.0 - t4 * 55.0; // -40.0 -> -95.0 (deep starfield ready for Part 2)
+        const t7 = THREE.MathUtils.smoothstep(p, 0.91, 1.0);
+        camZ = -102.0 - t7 * 8.0; // -102.0 -> -110.0 (smooth halt facing Cosmic Web at z = -114..-126)
+        camY = 0.15 * t7;
       }
 
       // Subtle 0% parallax drift blends smoothly out as flight starts
@@ -1006,9 +1416,12 @@ export default function HolographicBrain({
       camera.rotation.x = flightPitch + currentLookPitch;
       camera.rotation.z = flightRoll;
 
-      // Dynamic proximity scaling & fade-in for Stage 2 & Stage 3 Fly-By Galaxies (fixed in world space)
+      // Dynamic proximity scaling & animations for Part 1 & Part 2 3D Space Objects
       flightGroup.visible = darkModeRef.current;
+      let wormholeStageBoost = 0;
+
       if (darkModeRef.current) {
+        // Stage 2: Golden Galaxy (z = -18)
         const goldReveal = THREE.MathUtils.smoothstep(p, 0.06, 0.15);
         const distGold = Math.abs(camZ - -18);
         const goldScale = 1.0 + 1.3 * THREE.MathUtils.clamp(1 - distGold / 18, 0, 1);
@@ -1018,6 +1431,7 @@ export default function HolographicBrain({
         flightGoldGalaxy.plane.rotation.z += delta * 0.14;
         flightGoldGalaxy.dust.rotation.z += delta * 0.18;
 
+        // Stage 3: Blue Galaxy (z = -36)
         const blueReveal = THREE.MathUtils.smoothstep(p, 0.22, 0.32);
         const distBlue = Math.abs(camZ - -36);
         const blueScale = 1.0 + 1.4 * THREE.MathUtils.clamp(1 - distBlue / 20, 0, 1);
@@ -1026,6 +1440,96 @@ export default function HolographicBrain({
         flightBlueGalaxy.dustMat.opacity = 0.9 * blueReveal;
         flightBlueGalaxy.plane.rotation.z -= delta * 0.14;
         flightBlueGalaxy.dust.rotation.z -= delta * 0.18;
+
+        // Stage 4: Supernova Remnant (z = -62)
+        const snReveal =
+          THREE.MathUtils.smoothstep(p, 0.44, 0.56) *
+          (1 - THREE.MathUtils.smoothstep(p, 0.68, 0.76));
+        snLayers.forEach((layer, idx) => {
+          layer.mat.opacity = layer.baseOpacity * snReveal;
+          layer.mesh.rotation.z += delta * (0.08 + idx * 0.04) * (idx % 2 === 0 ? 1 : -1);
+        });
+        shockwaveUniforms.uTime.value = elapsed;
+        shockwaveUniforms.uOpacity.value = 0.95 * snReveal;
+        emberMat.opacity = 0.95 * snReveal;
+        if (snReveal > 0.01) {
+          const emberAttr = emberGeo.getAttribute('position') as THREE.BufferAttribute;
+          for (let i = 0; i < emberCount; i++) {
+            emberRadii[i] += delta * 2.2;
+            if (emberRadii[i] > 11.0) emberRadii[i] = 1.0;
+            const r = emberRadii[i];
+            emberAttr.setXYZ(
+              i,
+              emberDirs[i * 3] * r,
+              emberDirs[i * 3 + 1] * r,
+              emberDirs[i * 3 + 2] * r
+            );
+          }
+          emberAttr.needsUpdate = true;
+          const distSN = Math.abs(camZ - -62);
+          if (distSN < 14) {
+            wormholeStageBoost = Math.max(wormholeStageBoost, (1 - distSN / 14) * 0.25);
+          }
+        }
+
+        // Stage 5: Spinning Devouring Black Hole (z = -84)
+        const bhReveal =
+          THREE.MathUtils.smoothstep(p, 0.6, 0.7) *
+          (1 - THREE.MathUtils.smoothstep(p, 0.83, 0.89));
+        const distBH = Math.abs(camZ - -84);
+        const bhScale = 1.0 + 1.6 * THREE.MathUtils.clamp(1 - distBH / 20, 0, 1);
+        devourBHGroup.scale.setScalar(bhScale);
+        devourBHPlaneMat.opacity = 0.96 * bhReveal;
+        accretionDiskUniforms.uTime.value = elapsed;
+        accretionDiskUniforms.uOpacity.value = 0.95 * bhReveal;
+        vortexMat.opacity = 0.95 * bhReveal;
+        if (bhReveal > 0.01) {
+          devourBHPlane.rotation.z += delta * 0.45;
+          const vortexAttr = vortexGeo.getAttribute('position') as THREE.BufferAttribute;
+          for (let i = 0; i < vortexCount; i++) {
+            let r = vortexRadii[i];
+            r -= delta * (2.4 + (1 - Math.min(1, r / 7.5)) * 3.8);
+            if (r < 0.7) r = 7.4;
+            vortexRadii[i] = r;
+            vortexAngles[i] += delta * (1.8 + 4.2 / (r + 0.6));
+            const a = vortexAngles[i];
+            vortexAttr.setXYZ(i, Math.cos(a) * r, Math.sin(a) * r * 0.45, vortexZOffsets[i]);
+          }
+          vortexAttr.needsUpdate = true;
+        }
+
+        // Stage 6: White Hole Burst (z = -98)
+        const whReveal =
+          THREE.MathUtils.smoothstep(p, 0.76, 0.84) *
+          (1 - THREE.MathUtils.smoothstep(p, 0.91, 0.96));
+        const distWH = Math.abs(camZ - -98);
+        const whBurst = THREE.MathUtils.clamp(1 - distWH / 12, 0, 1);
+        whiteHoleUniforms.uTime.value = elapsed;
+        whiteHoleUniforms.uOpacity.value = 0.98 * whReveal;
+        whiteHoleUniforms.uBurst.value = whBurst;
+        whStreamMat.opacity = 0.96 * whReveal;
+        if (whReveal > 0.01) {
+          const whAttr = whGeo.getAttribute('position') as THREE.BufferAttribute;
+          for (let i = 0; i < whStreamCount; i++) {
+            whRadii[i] += delta * 12.5;
+            if (whRadii[i] > 12.0) whRadii[i] = 0.25;
+            const r = whRadii[i];
+            whAttr.setXYZ(
+              i,
+              whDirs[i * 3] * r,
+              whDirs[i * 3 + 1] * r,
+              whDirs[i * 3 + 2] * r
+            );
+          }
+          whAttr.needsUpdate = true;
+          wormholeStageBoost = Math.max(wormholeStageBoost, whBurst * 0.42);
+        }
+
+        // Stage 7: Cosmic Web Finale (z = -114..-126)
+        const webReveal = THREE.MathUtils.smoothstep(p, 0.85, 0.96);
+        webNodeMat.opacity = (0.78 + 0.18 * Math.sin(elapsed * 1.8)) * webReveal;
+        webLineMat.opacity = (0.42 + 0.14 * Math.sin(elapsed * 1.4)) * webReveal;
+        cosmicWebGroup.rotation.y = Math.sin(elapsed * 0.25) * 0.08;
 
         // Black Hole: steady image with subtle floating sway + rotating golden accretion dust
         blackHoleObj.group.position.y = blackHoleBaseY + Math.sin(elapsed * 0.4) * 0.12;
@@ -1054,8 +1558,13 @@ export default function HolographicBrain({
         starChunkB.bright.rotation.z += delta * 0.006;
       }
 
-      // 4D Wormhole Tunnel around camera during active scroll travel
-      const targetWormholeOpacity = speedFactor > 0.03 ? 0.25 + speedFactor * 0.4 : 0;
+      // 4D Wormhole Tunnel around camera during active scroll travel (fades out cleanly at Cosmic Web finale)
+      const finaleFadeOut = 1 - THREE.MathUtils.smoothstep(p, 0.91, 0.98);
+      const activeWormhole =
+        speedFactor > 0.03 || wormholeStageBoost > 0.05
+          ? Math.min(0.75, 0.25 + speedFactor * 0.4 + wormholeStageBoost)
+          : 0;
+      const targetWormholeOpacity = activeWormhole * finaleFadeOut;
       wormholeOpacity += (targetWormholeOpacity - wormholeOpacity) * 0.12;
       wormholeUniforms.uTime.value = elapsed;
       wormholeUniforms.uOpacity.value = darkModeRef.current ? wormholeOpacity : wormholeOpacity * 0.45;
