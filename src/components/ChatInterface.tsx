@@ -36,7 +36,7 @@ import {
   LayoutGrid,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import HolographicBrain from "@/components/HolographicBrain";
+import HolographicBrain from "@/components/HolographicBrainV2";
 import type { BusinessLead } from "@/app/api/leads/route";
 import type { AutoAgentStep } from "@/app/api/chat/route";
 import ReactMarkdown from "react-markdown";
@@ -1252,12 +1252,18 @@ Include:
                 <div
                   ref={finalePortalRef}
                   style={{ opacity: 0, pointerEvents: "none" }}
-                  className={`absolute inset-x-0 bottom-14 sm:bottom-16 mx-auto w-[min(92vw,520px)] z-20 p-7 sm:p-8 rounded-3xl backdrop-blur-2xl border transition-colors ${
+                  className={`relative overflow-hidden absolute inset-x-0 bottom-14 sm:bottom-16 mx-auto w-[min(92vw,520px)] z-20 p-7 sm:p-8 rounded-3xl backdrop-blur-2xl border transition-colors ${
                     isDark
-                      ? "bg-slate-950/45 border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)]"
+                      ? "bg-slate-950/60 border-white/20 shadow-[0_24px_70px_rgba(0,0,0,0.82)]"
                       : "bg-white/75 border-slate-200/80 shadow-[0_20px_50px_rgba(37,99,235,0.16)]"
                   }`}
                 >
+                  {isDark && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(6,8,18,0.55),rgba(2,3,10,0.82))]"
+                    />
+                  )}
                   <p
                     className={`text-[11px] uppercase tracking-[0.26em] font-semibold mb-2 ${
                       isDark ? "text-cyan-300" : "text-rose-600"
@@ -1301,10 +1307,16 @@ Include:
                   ref={welcomeCardRef}
                   className={`relative z-10 pointer-events-auto w-[min(94vw,680px)] overflow-hidden flex flex-col items-center px-8 sm:px-12 py-5 sm:py-6 rounded-2xl backdrop-blur-xl border transition-colors duration-300 ${
                     isDark
-                      ? "bg-[rgba(15,18,28,0.55)] border-white/15 shadow-[inset_0_-1px_18px_rgba(245,158,11,0.28),0_20px_60px_rgba(0,0,0,0.72)]"
+                      ? "bg-[rgba(15,18,28,0.58)] border-cyan-300/20 shadow-[inset_0_-1px_18px_rgba(245,158,11,0.28),0_20px_60px_rgba(0,0,0,0.72)]"
                       : "bg-white/75 border-slate-200/80 shadow-[inset_0_-1px_14px_rgba(225,29,72,0.16),0_20px_50px_rgba(37,99,235,0.14)]"
                   }`}
                 >
+                  {/* Soft cyan-to-gold gradient top border highlight */}
+                  <div
+                    className={`pointer-events-none absolute inset-x-8 top-0 h-[1px] bg-gradient-to-r from-transparent to-transparent ${
+                      isDark ? "via-cyan-300/55" : "via-sky-400/45"
+                    }`}
+                  />
                   {/* Subtle warm golden-amber inner glow along bottom border */}
                   <div
                     className={`pointer-events-none absolute inset-x-10 bottom-0 h-[1px] bg-gradient-to-r from-transparent to-transparent ${
@@ -1332,7 +1344,7 @@ Include:
                     onClick={() => setWelcomeStep(2)}
                     className={`group relative inline-flex items-center gap-2 px-7 py-2.5 rounded-full text-sm font-semibold tracking-wide backdrop-blur-md border cursor-pointer transition-all duration-300 hover:scale-[1.03] active:scale-[0.98] ${
                       isDark
-                        ? "bg-white/10 hover:bg-white/15 border-amber-200/55 text-white shadow-[0_0_20px_rgba(251,191,36,0.22)] hover:shadow-[0_0_28px_rgba(251,191,36,0.38)]"
+                        ? "bg-white/10 hover:bg-white/15 border-amber-200/55 text-white shadow-[0_0_20px_rgba(251,191,36,0.22)] hover:shadow-[0_0_34px_rgba(251,191,36,0.48),0_0_16px_rgba(34,211,238,0.25)]"
                         : "bg-rose-500/10 hover:bg-rose-500/20 border-rose-400/50 text-slate-900 shadow-sm"
                     }`}
                   >
