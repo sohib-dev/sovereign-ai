@@ -1147,32 +1147,59 @@ Include:
           </button>
 
           <div
-            className={`relative z-10 flex flex-col items-center px-7 py-5 rounded-3xl border backdrop-blur-md transition-colors ${
+            className={`relative z-10 p-[1px] rounded-[28px] transition-all duration-300 ${
               isDark
-                ? "bg-[#05050a]/65 border-cyan-400/20 shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
-                : "bg-white/75 border-sky-200/80 shadow-[0_12px_36px_rgba(37,99,235,0.12)]"
+                ? "bg-gradient-to-br from-cyan-400/50 via-white/15 to-amber-400/45 shadow-[0_20px_60px_rgba(0,0,0,0.75)]"
+                : "bg-gradient-to-br from-rose-400/50 via-white/80 to-sky-400/45 shadow-[0_20px_50px_rgba(37,99,235,0.14)]"
             }`}
           >
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight mb-2">
-              Welcome to Sovereign AI
-            </h1>
-            <p
-              className={`text-xs sm:text-sm font-semibold mb-5 ${
-                isDark ? "text-amber-300" : "text-blue-600"
+            <div
+              className={`relative overflow-hidden flex flex-col items-center px-8 py-7 rounded-[27px] backdrop-blur-2xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.22)] transition-colors ${
+                isDark ? "bg-slate-950/40" : "bg-white/65"
               }`}
             >
-              Created by Sohib • Autonomous Cognitive Execution Engine
-            </p>
+              {/* Soft top inner glass reflection */}
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-white/15 to-transparent" />
 
-            <Interactive3DButton
-              variant="primary"
-              glowColor={isDark ? "purple" : "rose"}
-              onClick={() => setWelcomeStep(2)}
-              className="!px-8 !py-3.5 !text-sm !rounded-full shadow-xl"
-            >
-              <span>Continue</span>
-              <ArrowRight className="w-4 h-4" />
-            </Interactive3DButton>
+              <h1
+                className={`relative text-3xl sm:text-5xl font-extrabold tracking-tight mb-2.5 bg-clip-text text-transparent ${
+                  isDark
+                    ? "bg-gradient-to-b from-white via-white to-cyan-100"
+                    : "bg-gradient-to-b from-slate-900 via-slate-800 to-rose-700"
+                }`}
+              >
+                Welcome to Sovereign AI
+              </h1>
+              <p
+                className={`relative text-xs tracking-widest uppercase font-semibold mb-6 ${
+                  isDark ? "text-amber-300/95" : "text-rose-600/90"
+                }`}
+              >
+                Created by Sohib • Autonomous Cognitive Execution Engine
+              </p>
+
+              <button
+                type="button"
+                onClick={() => setWelcomeStep(2)}
+                className={`group relative inline-flex items-center justify-center rounded-full p-[1.5px] cursor-pointer transition-all duration-300 hover:scale-[1.03] active:scale-[0.98] ${
+                  isDark
+                    ? "bg-gradient-to-r from-cyan-400 via-indigo-400 to-amber-400 shadow-[0_0_28px_rgba(34,211,238,0.35)] hover:shadow-[0_0_38px_rgba(251,191,36,0.45)]"
+                    : "bg-gradient-to-r from-rose-500 via-fuchsia-500 to-indigo-500 shadow-[0_10px_28px_rgba(225,29,72,0.28)] hover:shadow-[0_14px_34px_rgba(225,29,72,0.38)]"
+                }`}
+              >
+                <span
+                  className={`relative overflow-hidden inline-flex items-center gap-2.5 px-8 py-3.5 rounded-full text-sm font-semibold tracking-wide backdrop-blur-xl transition-colors ${
+                    isDark
+                      ? "bg-slate-950/75 group-hover:bg-slate-900/60 text-white"
+                      : "bg-white/85 group-hover:bg-white text-slate-900"
+                  }`}
+                >
+                  <span className="pointer-events-none absolute inset-0 -translate-x-full group-hover:translate-x-[220%] transition-transform duration-700 bg-gradient-to-r from-transparent via-white/30 to-transparent skew-x-[-20deg]" />
+                  <span className="relative">Continue</span>
+                  <ArrowRight className="relative w-4 h-4 transition-transform duration-300 group-hover:translate-x-0.5" />
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}
