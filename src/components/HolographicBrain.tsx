@@ -81,24 +81,23 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.2;
+    renderer.toneMapping = THREE.NoToneMapping;
     container.appendChild(renderer.domElement);
 
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.9);
     scene.add(ambientLight);
 
-    const coreLight = new THREE.PointLight(0xf59e0b, 3.0, 16);
+    const coreLight = new THREE.PointLight(0xff9500, 3.2, 16);
     scene.add(coreLight);
 
-    const rimLight1 = new THREE.DirectionalLight(0x22d3ee, 1.8);
+    const rimLight1 = new THREE.DirectionalLight(0x00f0ff, 2.0);
     rimLight1.position.set(5, 4, 6);
     scene.add(rimLight1);
 
     const softDotTex = createGlowTexture([
       [0, 'rgba(255, 255, 255, 1.0)'],
-      [0.3, 'rgba(255, 255, 255, 0.8)'],
-      [0.65, 'rgba(255, 255, 255, 0.2)'],
+      [0.3, 'rgba(255, 255, 255, 0.85)'],
+      [0.65, 'rgba(255, 255, 255, 0.22)'],
       [1, 'rgba(255, 255, 255, 0.0)'],
     ]);
 
@@ -106,11 +105,10 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     // 1. PERIPHERAL DEEP-SPACE UNIVERSE (DARK MODE ONLY, 100% TOUCH-IMMUNE)
     // =========================================================================
     const spaceGroup = new THREE.Group();
-    spaceGroup.position.z = -16;
     scene.add(spaceGroup);
 
     const textureLoader = new THREE.TextureLoader();
-    // Pure white center -> pure black edge alphaMap (using RGB channels cleanly)
+    // Pure white center -> pure black edge alphaMap
     const radialAlphaCanvas = document.createElement('canvas');
     radialAlphaCanvas.width = 256;
     radialAlphaCanvas.height = 256;
@@ -125,15 +123,136 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     const spaceAlphaMap = new THREE.CanvasTexture(radialAlphaCanvas);
     spaceAlphaMap.needsUpdate = true;
 
-    const createSpacePlane = (
+    const swirlUniformsList: Array<{ uTime: { value: number } }> = [];
+
+    const createSwirlSpaceObject = (options: {
+      url: string;
+      w: number;
+      h: number;
+      x: number;
+      y: number;
+      z: number;
+      opacity: number;
+      tiltX: number;
+      tiltY: number;
+      tiltZ: number;
+      swirlStrength: number;
+      withOrbitDust?: boolean;
+      dustColors?: [string, string];
+    }) => {
+      const group = new THREE.Group();
+      group.position.set(options.x, options.y, options.z);
+      group.rotation.set(options.tiltX, options.tiltY, options.tiltZ);
+
+      const tex = textureLoader.load(options.url);
+      tex.colorSpace = THREE.SRGBColorSpace;
+
+      const uniforms = {
+        uMap: { value: tex },
+        uAlphaMap: { value: spaceAlphaMap },
+        uTime: { value: 0 },
+        uOpacity: { value: options.opacity },
+        uSwirlStrength: { value: options.swirlStrength },
+      };
+      swirlUniformsList.push(uniforms);
+
+      const mat = new THREE.ShaderMaterial({
+        uniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uMap;
+          uniform sampler2D uAlphaMap;
+          uniform float uTime;
+          uniform float uOpacity;
+          uniform float uSwirlStrength;
+          varying vec2 vUv;
+
+          void main() {
+            vec2 centered = vUv - 0.5;
+            float dist = length(centered);
+            float kepler = (uSwirlStrength / (dist + 0.22)) * sin(uTime * 0.9 - dist * 6.5);
+            float s = sin(kepler);
+            float c = cos(kepler);
+            vec2 swirled = vec2(
+              centered.x * c - centered.y * s,
+              centered.x * s + centered.y * c
+            ) + 0.5;
+
+            vec4 tex = texture2D(uMap, clamp(swirled, 0.0, 1.0));
+            float mask = texture2D(uAlphaMap, vUv).g;
+            gl_FragColor = vec4(tex.rgb * uOpacity * mask, tex.a * mask * uOpacity);
+          }
+        `,
+      });
+
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(options.w, options.h), mat);
+      group.add(plane);
+
+      // 3D ring of 350 glowing orbiting star-dust particles
+      let dustRing: THREE.Points | null = null;
+      if (options.withOrbitDust) {
+        const dustCount = 350;
+        const dustGeo = new THREE.BufferGeometry();
+        const dustPos = new Float32Array(dustCount * 3);
+        const dustCol = new Float32Array(dustCount * 3);
+        const c1 = new THREE.Color(options.dustColors?.[0] || '#fde68a');
+        const c2 = new THREE.Color(options.dustColors?.[1] || '#f472b6');
+        const minR = Math.min(options.w, options.h) * 0.16;
+        const maxR = Math.min(options.w, options.h) * 0.48;
+
+        for (let i = 0; i < dustCount; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const r = minR + Math.random() * (maxR - minR);
+          dustPos[i * 3] = Math.cos(ang) * r;
+          dustPos[i * 3 + 1] = Math.sin(ang) * r;
+          dustPos[i * 3 + 2] = (Math.random() - 0.5) * 0.65;
+
+          const mixed = c1.clone().lerp(c2, Math.random());
+          dustCol[i * 3] = mixed.r;
+          dustCol[i * 3 + 1] = mixed.g;
+          dustCol[i * 3 + 2] = mixed.b;
+        }
+        dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+        dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
+
+        dustRing = new THREE.Points(
+          dustGeo,
+          new THREE.PointsMaterial({
+            size: 0.13,
+            map: softDotTex,
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.9,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        );
+        group.add(dustRing);
+      }
+
+      spaceGroup.add(group);
+      return { group, plane, dustRing };
+    };
+
+    const createSpaceBackdropPlane = (
       url: string,
       w: number,
       h: number,
       x: number,
       y: number,
       z: number,
-      opacity = 0.88,
-      rotZ = 0
+      opacity: number,
+      rotZ: number
     ) => {
       const tex = textureLoader.load(url);
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -152,7 +271,7 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
       return mesh;
     };
 
-    // Rich Twinkling Starfield (concentrated along edges and bottom)
+    // Rich Twinkling Starfield across Z-depths (-12 to -24)
     const starCount = 3400;
     const starGeo = new THREE.BufferGeometry();
     const starPos = new Float32Array(starCount * 3);
@@ -166,12 +285,9 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     ];
 
     for (let i = 0; i < starCount; i++) {
-      const x = (Math.random() - 0.5) * 44;
-      const y = (Math.random() - 0.5) * 24;
-      const z = (Math.random() - 0.5) * 10 - 3;
-      starPos[i * 3] = x;
-      starPos[i * 3 + 1] = y;
-      starPos[i * 3 + 2] = z;
+      starPos[i * 3] = (Math.random() - 0.5) * 46;
+      starPos[i * 3 + 1] = (Math.random() - 0.5) * 26;
+      starPos[i * 3 + 2] = -12 - Math.random() * 12;
 
       const c = palette[Math.floor(Math.random() * palette.length)];
       const brightness = Math.random() * 0.7 + 0.3;
@@ -196,90 +312,105 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     );
     spaceGroup.add(starField);
 
-    // Top-Left: Gargantua Black Hole (compact/medium scale, tilted slightly)
-    const blackHolePlane = createSpacePlane(
-      '/space/blackhole.jpg',
-      6.4,
-      6.4,
-      -12.8,
-      5.6,
-      -2.5,
-      0.92,
-      -0.2
-    );
+    // Top-Left (z = -15): Large Black Hole with live Keplerian swirl + 350 orbiting dust
+    const blackHoleObj = createSwirlSpaceObject({
+      url: '/space/blackhole.jpg',
+      w: 9.5,
+      h: 9.5,
+      x: -11.2,
+      y: 5.2,
+      z: -15,
+      opacity: 0.95,
+      tiltX: 0.25,
+      tiltY: 0.2,
+      tiltZ: -0.22,
+      swirlStrength: 0.35,
+      withOrbitDust: true,
+      dustColors: ['#fde68a', '#93c5fd'],
+    });
 
-    // Mid-Left: Pink/Violet Nebula (soft low opacity blending into edge)
-    const nebulaPinkPlane = createSpacePlane(
+    // Mid-Left (z = -22): Wide Atmospheric Pink Nebula
+    const nebulaPinkPlane = createSpaceBackdropPlane(
       '/space/nebula-pink.jpg',
-      11.5,
-      11.5,
-      -14.2,
+      15,
+      12,
+      -15.0,
       0.2,
-      -6.5,
-      0.55,
+      -22,
+      0.68,
       0.15
     );
 
-    // Bottom-Left: Golden Spiral Galaxy (medium scale, slowly spinning)
-    const galaxyGoldPlane = createSpacePlane(
-      '/space/galaxy-gold.jpg',
-      7.4,
-      7.4,
-      -12.4,
-      -4.8,
-      -3.5,
-      0.88,
-      0.28
-    );
+    // Bottom-Left (z = -14): Large 3D-Tilted Golden Spiral Galaxy + 350 orbiting dust
+    const galaxyGoldObj = createSwirlSpaceObject({
+      url: '/space/galaxy-gold.jpg',
+      w: 8.5,
+      h: 8.5,
+      x: -10.6,
+      y: -4.6,
+      z: -14,
+      opacity: 0.92,
+      tiltX: 1.05,
+      tiltY: 0.22,
+      tiltZ: 0.28,
+      swirlStrength: 0.42,
+      withOrbitDust: true,
+      dustColors: ['#fef08a', '#f472b6'],
+    });
 
-    // Far-Right: Tall/Angled Cosmic Blue Milky Way Band
-    const milkywayBluePlane = createSpacePlane(
+    // Far-Right (z = -20): Massive Angled Cosmic Blue Milky Way Band
+    const milkywayBluePlane = createSpaceBackdropPlane(
       '/space/milkyway-blue.jpg',
-      13.0,
-      17.5,
-      15.4,
+      16,
+      18,
+      14.2,
       0.4,
-      -7.5,
-      0.82,
+      -20,
+      0.86,
       -0.28
     );
 
-    // Bottom-Right: Small/Medium Distant Purple Galaxy
-    const galaxyPurplePlane = createSpacePlane(
-      '/space/galaxy-purpul.jpg',
-      5.4,
-      5.4,
-      11.2,
-      -4.4,
-      -3.0,
-      0.84,
-      0.35
-    );
+    // Bottom-Right (z = -16): Medium-Large 3D-Tilted Purple Galaxy + 350 orbiting dust
+    const galaxyPurpleObj = createSwirlSpaceObject({
+      url: '/space/galaxy-purpul.jpg',
+      w: 6.5,
+      h: 6.5,
+      x: 10.6,
+      y: -4.4,
+      z: -16,
+      opacity: 0.9,
+      tiltX: 0.98,
+      tiltY: -0.25,
+      tiltZ: -0.35,
+      swirlStrength: 0.45,
+      withOrbitDust: true,
+      dustColors: ['#c4b5fd', '#38bdf8'],
+    });
 
     // Realistic Shaded 3D Planets (Right Side Corners)
-    const planetBlue = createShadedPlanet(0.42, '#475569', '#7dd3fc');
-    planetBlue.position.set(10.4, 0.6, -1.2);
+    const planetBlue = createShadedPlanet(0.46, '#475569', '#7dd3fc');
+    planetBlue.position.set(9.8, 0.8, -13);
     spaceGroup.add(planetBlue);
 
-    const planetAmber = createShadedPlanet(0.24, '#b45309', '#fde68a');
-    planetAmber.position.set(8.2, 4.4, -1.4);
+    const planetAmber = createShadedPlanet(0.28, '#b45309', '#fde68a');
+    planetAmber.position.set(7.8, 4.2, -15);
     spaceGroup.add(planetAmber);
 
     // =========================================================================
-    // 2. FOREGROUND 3D HOLOGRAPHIC ORB (SLEEK GLOWING CYAN/GOLD CAGE)
+    // 2. FOREGROUND 3D HOLOGRAPHIC ORB (VIVID NEON CYAN & DEEP GOLD)
     // =========================================================================
     const orbGroup = new THREE.Group();
     orbGroup.position.set(0, 0.45, 0);
     scene.add(orbGroup);
 
-    // Faceted Glowing Core (Sleek size so cyan lattice shines clearly)
+    // Faceted Glowing Core (Rich Saturated Gold)
     const coreGeo = new THREE.IcosahedronGeometry(0.56, 1);
     const coreMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      emissive: 0xf59e0b,
-      emissiveIntensity: 1.05,
-      roughness: 0.3,
-      metalness: 0.2,
+      color: 0xff9500,
+      emissive: 0xff7b00,
+      emissiveIntensity: 1.25,
+      roughness: 0.25,
+      metalness: 0.25,
       flatShading: true,
     });
     const crystalCore = new THREE.Mesh(coreGeo, coreMat);
@@ -287,19 +418,19 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
 
     const coreEdges = new THREE.LineSegments(
       new THREE.EdgesGeometry(coreGeo),
-      new THREE.LineBasicMaterial({ color: 0xfef9c3, transparent: true, opacity: 0.85 })
+      new THREE.LineBasicMaterial({ color: 0xfff099, transparent: true, opacity: 0.92 })
     );
     crystalCore.add(coreEdges);
 
     // Subtle Core Aura Sprite
     const auraMat = new THREE.SpriteMaterial({
       map: createGlowTexture([
-        [0, 'rgba(245, 158, 11, 0.45)'],
-        [0.45, 'rgba(245, 158, 11, 0.12)'],
-        [1, 'rgba(245, 158, 11, 0.0)'],
+        [0, 'rgba(255, 149, 0, 0.48)'],
+        [0.45, 'rgba(255, 123, 0, 0.14)'],
+        [1, 'rgba(255, 123, 0, 0.0)'],
       ]),
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.85,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -307,24 +438,24 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     coreAura.scale.set(2.5, 2.5, 1);
     orbGroup.add(coreAura);
 
-    // Inner Glowing Geodesic Wireframe Cage
+    // Inner Glowing Geodesic Wireframe Cage (Vivid Electric Cyan)
     const innerCageMat = new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
+      color: 0x00f0ff,
       wireframe: true,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.55,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const innerCage = new THREE.Mesh(new THREE.IcosahedronGeometry(1.12, 2), innerCageMat);
     orbGroup.add(innerCage);
 
-    // Outer Geodesic Wireframe Mesh
+    // Outer Geodesic Wireframe Mesh (Vivid Electric Cyan)
     const outerCageMat = new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
+      color: 0x00f0ff,
       wireframe: true,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.35,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -349,11 +480,11 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     shellGeo.setAttribute('color', new THREE.BufferAttribute(shellColors, 3));
 
     const shellMat = new THREE.PointsMaterial({
-      size: 0.068,
+      size: 0.095,
       map: softDotTex,
       vertexColors: true,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.98,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -445,23 +576,24 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
 
       spaceGroup.visible = dark;
 
-      const primary = new THREE.Color(dark ? '#f59e0b' : '#e11d48');
-      const secondary = new THREE.Color(dark ? '#22d3ee' : '#059669');
+      const primary = new THREE.Color(dark ? '#ffaa00' : '#e11d48');
+      const secondary = new THREE.Color(dark ? '#00f5ff' : '#059669');
+      const cageColor = new THREE.Color(dark ? '#00f0ff' : '#059669');
       const blendMode = dark ? THREE.AdditiveBlending : THREE.NormalBlending;
 
-      coreMat.color.copy(primary);
-      coreMat.emissive.copy(primary);
-      coreLight.color.copy(primary);
-      rimLight1.color.copy(secondary);
+      coreMat.color.setHex(dark ? 0xff9500 : 0xe11d48);
+      coreMat.emissive.setHex(dark ? 0xff7b00 : 0xe11d48);
+      coreLight.color.setHex(dark ? 0xff9500 : 0xe11d48);
+      rimLight1.color.copy(cageColor);
 
-      innerCageMat.color.copy(secondary);
+      innerCageMat.color.copy(cageColor);
       innerCageMat.blending = blendMode;
-      innerCageMat.opacity = dark ? 0.42 : 0.3;
+      innerCageMat.opacity = dark ? 0.55 : 0.3;
       innerCageMat.needsUpdate = true;
 
-      outerCageMat.color.copy(secondary);
+      outerCageMat.color.copy(cageColor);
       outerCageMat.blending = blendMode;
-      outerCageMat.opacity = dark ? 0.24 : 0.2;
+      outerCageMat.opacity = dark ? 0.35 : 0.2;
       outerCageMat.needsUpdate = true;
 
       shellMat.blending = blendMode;
@@ -570,14 +702,33 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
 
       // Independent Smooth Motion for Dark Mode Deep-Space Universe
       if (darkModeRef.current) {
-        blackHolePlane.rotation.z += delta * 0.025;
-        nebulaPinkPlane.rotation.z += delta * 0.015;
-        galaxyGoldPlane.rotation.z += delta * 0.035;
-        milkywayBluePlane.rotation.z += delta * 0.016;
-        galaxyPurplePlane.rotation.z -= delta * 0.04;
-        planetBlue.rotation.y += delta * 0.18;
-        planetAmber.rotation.y -= delta * 0.22;
-        starField.rotation.z += delta * 0.003;
+        swirlUniformsList.forEach((u) => {
+          u.uTime.value = elapsed;
+        });
+
+        // Subtle autonomous 3D parallax camera drift across Z-depths
+        camera.position.x = Math.sin(elapsed * 0.35) * 0.35;
+        camera.position.y = 0.1 + Math.cos(elapsed * 0.25) * 0.2;
+        camera.lookAt(0, 0.15, 0);
+
+        blackHoleObj.plane.rotation.z += delta * 0.2;
+        if (blackHoleObj.dustRing) blackHoleObj.dustRing.rotation.z += delta * 0.24;
+
+        galaxyGoldObj.plane.rotation.z += delta * 0.18;
+        if (galaxyGoldObj.dustRing) galaxyGoldObj.dustRing.rotation.z += delta * 0.22;
+
+        galaxyPurpleObj.plane.rotation.z -= delta * 0.16;
+        if (galaxyPurpleObj.dustRing) galaxyPurpleObj.dustRing.rotation.z -= delta * 0.2;
+
+        nebulaPinkPlane.rotation.z += delta * 0.025;
+        milkywayBluePlane.rotation.z += delta * 0.02;
+        planetBlue.rotation.y += delta * 0.22;
+        planetAmber.rotation.y -= delta * 0.28;
+        starField.rotation.z += delta * 0.005;
+      } else {
+        camera.position.x = 0;
+        camera.position.y = 0.1;
+        camera.lookAt(0, 0.15, 0);
       }
 
       renderer.render(scene, camera);
