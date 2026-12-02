@@ -5,6 +5,10 @@ import * as THREE from 'three';
 
 interface HolographicBrainProps {
   isDarkMode?: boolean;
+  scrollProgress?: number;
+  scrollVelocity?: number;
+  scrollProgressRef?: React.MutableRefObject<number>;
+  scrollVelocityRef?: React.MutableRefObject<number>;
 }
 
 function createGlowTexture(stops: [number, string][], size = 128): THREE.CanvasTexture {
@@ -59,13 +63,29 @@ function createShadedPlanet(radius: number, baseHex: string, rimHex: string): TH
   return new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 32), mat);
 }
 
-export default function HolographicBrain({ isDarkMode = true }: HolographicBrainProps) {
+export default function HolographicBrain({
+  isDarkMode = true,
+  scrollProgress = 0,
+  scrollVelocity = 0,
+  scrollProgressRef,
+  scrollVelocityRef,
+}: HolographicBrainProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const darkModeRef = useRef<boolean>(isDarkMode);
+  const propProgressRef = useRef<number>(scrollProgress);
+  const propVelocityRef = useRef<number>(scrollVelocity);
 
   useEffect(() => {
     darkModeRef.current = isDarkMode;
   }, [isDarkMode]);
+
+  useEffect(() => {
+    propProgressRef.current = scrollProgress;
+  }, [scrollProgress]);
+
+  useEffect(() => {
+    propVelocityRef.current = scrollVelocity;
+  }, [scrollVelocity]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -75,8 +95,9 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     const height = container.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 140);
-    camera.position.set(0, 0.1, 6.4);
+    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 180);
+    camera.position.set(0, 0.1, 4.8);
+    camera.rotation.order = 'YXZ';
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
@@ -216,9 +237,9 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
       const col = new Float32Array(count * 3);
 
       for (let i = 0; i < count; i++) {
-        pos[i * 3] = (Math.random() - 0.5) * 56;
-        pos[i * 3 + 1] = (Math.random() - 0.5) * 32;
-        pos[i * 3 + 2] = -14 - Math.random() * 14;
+        pos[i * 3] = (Math.random() - 0.5) * 64;
+        pos[i * 3 + 1] = (Math.random() - 0.5) * 38;
+        pos[i * 3 + 2] = -12 - Math.random() * 94;
 
         const c = palette[Math.floor(Math.random() * palette.length)];
         const brightness = minBrightness + Math.random() * (1 - minBrightness);
@@ -320,6 +341,164 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     const planetAmber = createShadedPlanet(0.28, '#b45309', '#fde68a');
     planetAmber.position.set(7.8, 4.2, -15);
     spaceGroup.add(planetAmber);
+
+    // =========================================================================
+    // 1B. 4D SPACE FLIGHT GALAXIES (PART 1: 0% -> 50%) & WORMHOLE TUNNEL
+    // =========================================================================
+    const flightGroup = new THREE.Group();
+    scene.add(flightGroup);
+
+    const createFlightGalaxy = (options: {
+      url: string;
+      size: number;
+      x: number;
+      y: number;
+      z: number;
+      tiltX: number;
+      tiltY: number;
+      tiltZ: number;
+      dustColor1: string;
+      dustColor2: string;
+    }) => {
+      const group = new THREE.Group();
+      group.position.set(options.x, options.y, options.z);
+      group.rotation.set(options.tiltX, options.tiltY, options.tiltZ);
+
+      const tex = textureLoader.load(options.url);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        alphaMap: spaceAlphaMap,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(options.size, options.size), mat);
+      group.add(plane);
+
+      const dustCount = 320;
+      const dustGeo = new THREE.BufferGeometry();
+      const dustPos = new Float32Array(dustCount * 3);
+      const dustCol = new Float32Array(dustCount * 3);
+      const c1 = new THREE.Color(options.dustColor1);
+      const c2 = new THREE.Color(options.dustColor2);
+      const minR = options.size * 0.14;
+      const maxR = options.size * 0.48;
+
+      for (let i = 0; i < dustCount; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = minR + Math.random() * (maxR - minR);
+        dustPos[i * 3] = Math.cos(ang) * r;
+        dustPos[i * 3 + 1] = Math.sin(ang) * r;
+        dustPos[i * 3 + 2] = (Math.random() - 0.5) * 0.7;
+
+        const mixed = c1.clone().lerp(c2, Math.random());
+        dustCol[i * 3] = mixed.r;
+        dustCol[i * 3 + 1] = mixed.g;
+        dustCol[i * 3 + 2] = mixed.b;
+      }
+      dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+      dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
+
+      const dustMat = new THREE.PointsMaterial({
+        size: 0.14,
+        map: softDotTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const dust = new THREE.Points(dustGeo, dustMat);
+      group.add(dust);
+
+      flightGroup.add(group);
+      return { group, plane, mat, dust, dustMat };
+    };
+
+    // Stage 2 (16% -> 34%): Golden Spiral Galaxy on the left at z = -22
+    const flightGoldGalaxy = createFlightGalaxy({
+      url: '/space/galaxy-gold.jpg',
+      size: 7.8,
+      x: -5.2,
+      y: 0.2,
+      z: -22,
+      tiltX: 0.85,
+      tiltY: 0.28,
+      tiltZ: 0.2,
+      dustColor1: '#fef08a',
+      dustColor2: '#f59e0b',
+    });
+
+    // Stage 3 (34% -> 52%): Blue Spiral Galaxy on the right at z = -44
+    const flightBlueGalaxy = createFlightGalaxy({
+      url: '/space/milkyway-blue.jpg',
+      size: 8.6,
+      x: 5.4,
+      y: -0.1,
+      z: -44,
+      tiltX: 0.82,
+      tiltY: -0.32,
+      tiltZ: -0.25,
+      dustColor1: '#bae6fd',
+      dustColor2: '#38bdf8',
+    });
+
+    // 4D Wormhole Tunnel (open-ended cylinder along Z-axis around the camera)
+    const wormholeGeo = new THREE.CylinderGeometry(7.5, 7.5, 48, 48, 24, true);
+    wormholeGeo.rotateX(Math.PI / 2);
+    const wormholeUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uColorCyan: { value: new THREE.Color('#00f5ff') },
+      uColorViolet: { value: new THREE.Color('#8b5cf6') },
+    };
+    const wormholeMat = new THREE.ShaderMaterial({
+      uniforms: wormholeUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        uniform vec3 uColorCyan;
+        uniform vec3 uColorViolet;
+        varying vec2 vUv;
+
+        void main() {
+          if (uOpacity <= 0.005) discard;
+
+          // Keep center/far ends clear so galaxies remain sharp
+          float endFade = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.65, vUv.y);
+
+          // Flowing warped energy rings along Z (vUv.y)
+          float ringWave = sin(vUv.y * 42.0 - uTime * 9.0 + sin(vUv.x * 18.8495) * 1.5);
+          float rings = smoothstep(0.45, 0.98, ringWave) * 0.7;
+
+          // High-speed longitudinal light streaks
+          float streakAngle = vUv.x * 62.8318;
+          float streaks = pow(max(0.0, sin(streakAngle + sin(vUv.y * 12.0 - uTime * 4.0) * 2.0)), 6.0);
+          float streakFlow = 0.55 + 0.45 * sin(vUv.y * 28.0 - uTime * 14.0 + vUv.x * 12.0);
+
+          vec3 col = mix(uColorViolet, uColorCyan, 0.5 + 0.5 * sin(vUv.y * 10.0 - uTime * 3.0));
+          float intensity = (rings + streaks * streakFlow * 1.15) * endFade;
+
+          gl_FragColor = vec4(col * intensity, intensity * uOpacity);
+        }
+      `,
+    });
+    const wormholeMesh = new THREE.Mesh(wormholeGeo, wormholeMat);
+    scene.add(wormholeMesh);
 
     // =========================================================================
     // 2. FOREGROUND 3D HOLOGRAPHIC ORB (SMOOTH VOLUMETRIC ENERGY CORE)
@@ -662,12 +841,18 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
 
     syncThemeColors(darkModeRef.current);
 
-    // Interactive Drag ONLY for Foreground Orb (Space Universe stays 100% untouched)
+    // Interactive Drag for Foreground Orb + Human Eye Look-Around (without locking scroll)
     let isDragging = false;
     let prevX = 0;
     let prevY = 0;
     let targetRotX = 0;
     let targetRotY = 0;
+    let targetLookYaw = 0;
+    let targetLookPitch = 0;
+    let currentLookYaw = 0;
+    let currentLookPitch = 0;
+    let currentFov = 60;
+    let wormholeOpacity = 0;
 
     const onPointerDown = (e: PointerEvent) => {
       isDragging = true;
@@ -675,6 +860,11 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
       prevY = e.clientY;
     };
     const onPointerMove = (e: PointerEvent) => {
+      const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+      const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
+      targetLookYaw = -nx * 0.14;
+      targetLookPitch = -ny * 0.09;
+
       if (!isDragging) return;
       const dx = e.clientX - prevX;
       const dy = e.clientY - prevY;
@@ -737,12 +927,90 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
       const pulse = 1 + Math.sin(elapsed * 2.2) * 0.035;
       energyCore.scale.setScalar(pulse);
 
-      // Independent Smooth Motion for Dark Mode Deep-Space Universe
+      // ─── First-Person Human Eye POV Camera Rig & 0%->50% 3D Flight Path ───
+      const p = THREE.MathUtils.clamp(
+        scrollProgressRef ? scrollProgressRef.current : propProgressRef.current,
+        0,
+        1
+      );
+      const rawVel = scrollVelocityRef ? scrollVelocityRef.current : propVelocityRef.current;
+      const speedFactor = THREE.MathUtils.clamp(Math.abs(rawVel) * 2.6, 0, 1);
+
+      // Dynamic Speed FOV (60 stationary -> up to 78 at hyper-speed)
+      const targetFov = 60 + speedFactor * 18;
+      currentFov += (targetFov - currentFov) * 0.1;
+      if (Math.abs(camera.fov - currentFov) > 0.02) {
+        camera.fov = currentFov;
+        camera.updateProjectionMatrix();
+      }
+
+      // Idle human breathing sway
+      const breathX = Math.cos(elapsed * 0.55) * 0.025;
+      const breathY = Math.sin(elapsed * 1.1) * 0.035;
+
+      // 3D Flight Path: Stage 1 (0->16% dive under orb), Stage 2 (16->34% Golden Galaxy), Stage 3 (34->52% Blue Galaxy), 52->100% Deep Space
+      let camX = 0;
+      let camY = 0.1;
+      let camZ = 4.8;
+      let flightYaw = 0;
+      let flightRoll = 0;
+
+      if (p <= 0.16) {
+        const t1 = THREE.MathUtils.smoothstep(p, 0, 0.16);
+        camZ = 4.8 - t1 * 9.3; // 4.8 -> -4.5 (cleanly past z=0)
+        camY = 0.1 * (1 - t1) + Math.sin(t1 * Math.PI) * -1.55; // Dips down to ~ -1.45 under the orb, then levels to 0
+      } else if (p <= 0.34) {
+        const t2 = THREE.MathUtils.smoothstep(p, 0.16, 0.34);
+        camZ = -4.5 - t2 * 21.5; // -4.5 -> -26.0
+        camX = -2.4 * Math.sin(t2 * Math.PI); // Banks left toward Golden Galaxy
+        camY = 0.12 * Math.sin(t2 * Math.PI);
+        flightYaw = Math.sin(t2 * Math.PI) * 0.16;
+        flightRoll = Math.sin(t2 * Math.PI) * 0.055;
+      } else if (p <= 0.52) {
+        const t3 = THREE.MathUtils.smoothstep(p, 0.34, 0.52);
+        camZ = -26.0 - t3 * 22.0; // -26.0 -> -48.0
+        camX = 2.6 * Math.sin(t3 * Math.PI); // Banks right toward Blue Galaxy
+        camY = -0.08 * Math.sin(t3 * Math.PI);
+        flightYaw = -Math.sin(t3 * Math.PI) * 0.16;
+        flightRoll = -Math.sin(t3 * Math.PI) * 0.055;
+      } else {
+        const t4 = THREE.MathUtils.smoothstep(p, 0.52, 1.0);
+        camZ = -48.0 - t4 * 47.0; // -48.0 -> -95.0 (deep starfield ready for Part 2)
+      }
+
+      // Subtle 0% parallax drift blends smoothly out as flight starts
+      const idleParallaxWeight = 1 - THREE.MathUtils.smoothstep(p, 0, 0.05);
+      const idleDriftX = darkModeRef.current ? Math.sin(elapsed * 0.35) * 0.35 * idleParallaxWeight : 0;
+      const idleDriftY = darkModeRef.current ? Math.cos(elapsed * 0.25) * 0.2 * idleParallaxWeight : 0;
+
+      camera.position.set(camX + breathX + idleDriftX, camY + breathY + idleDriftY, camZ);
+
+      currentLookYaw += (targetLookYaw - currentLookYaw) * 0.08;
+      currentLookPitch += (targetLookPitch - currentLookPitch) * 0.08;
+      camera.rotation.y = flightYaw + currentLookYaw;
+      camera.rotation.x = currentLookPitch;
+      camera.rotation.z = flightRoll;
+
+      // Dynamic proximity scaling & fade-in for Stage 2 & Stage 3 Fly-By Galaxies
+      flightGroup.visible = darkModeRef.current;
       if (darkModeRef.current) {
-        // Subtle autonomous 3D parallax camera drift across Z-depths
-        camera.position.x = Math.sin(elapsed * 0.35) * 0.35;
-        camera.position.y = 0.1 + Math.cos(elapsed * 0.25) * 0.2;
-        camera.lookAt(0, 0.15, 0);
+        const goldReveal = THREE.MathUtils.smoothstep(p, 0.06, 0.15);
+        const distGold = Math.abs(camZ - -22);
+        const goldScale = 1.0 + 1.3 * THREE.MathUtils.clamp(1 - distGold / 18, 0, 1);
+        flightGoldGalaxy.group.scale.setScalar(goldScale);
+        flightGoldGalaxy.mat.opacity = 0.92 * goldReveal;
+        flightGoldGalaxy.dustMat.opacity = 0.9 * goldReveal;
+        flightGoldGalaxy.plane.rotation.z += delta * 0.14;
+        flightGoldGalaxy.dust.rotation.z += delta * 0.18;
+
+        const blueReveal = THREE.MathUtils.smoothstep(p, 0.24, 0.34);
+        const distBlue = Math.abs(camZ - -44);
+        const blueScale = 1.0 + 1.4 * THREE.MathUtils.clamp(1 - distBlue / 20, 0, 1);
+        flightBlueGalaxy.group.scale.setScalar(blueScale);
+        flightBlueGalaxy.mat.opacity = 0.92 * blueReveal;
+        flightBlueGalaxy.dustMat.opacity = 0.9 * blueReveal;
+        flightBlueGalaxy.plane.rotation.z -= delta * 0.14;
+        flightBlueGalaxy.dust.rotation.z -= delta * 0.18;
 
         // Black Hole: steady image with subtle floating sway + rotating golden accretion dust
         blackHoleObj.group.position.y = blackHoleBaseY + Math.sin(elapsed * 0.4) * 0.12;
@@ -762,11 +1030,15 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
         planetAmber.rotation.y -= delta * 0.28;
         starFieldFine.rotation.z += delta * 0.004;
         starFieldBright.rotation.z += delta * 0.006;
-      } else {
-        camera.position.x = 0;
-        camera.position.y = 0.1;
-        camera.lookAt(0, 0.15, 0);
       }
+
+      // 4D Wormhole Tunnel around camera during active scroll travel
+      const targetWormholeOpacity = speedFactor > 0.03 ? 0.25 + speedFactor * 0.4 : 0;
+      wormholeOpacity += (targetWormholeOpacity - wormholeOpacity) * 0.12;
+      wormholeUniforms.uTime.value = elapsed;
+      wormholeUniforms.uOpacity.value = darkModeRef.current ? wormholeOpacity : wormholeOpacity * 0.45;
+      wormholeMesh.position.set(camera.position.x, camera.position.y, camera.position.z - 14);
+      wormholeMesh.rotation.z += delta * 0.35;
 
       renderer.render(scene, camera);
     };
@@ -787,10 +1059,23 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
   }, []);
 
   return (
-    <div
-      ref={mountRef}
-      className="fixed inset-0 w-full h-full pointer-events-auto"
-      style={{ zIndex: 0 }}
-    />
+    <>
+      <div
+        ref={mountRef}
+        className="fixed inset-0 w-full h-full pointer-events-auto"
+        style={{ zIndex: 0 }}
+      />
+      {/* Subtle First-Person Peripheral Eye-Visor Vignette Overlay */}
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 pointer-events-none"
+        style={{
+          zIndex: 1,
+          background: isDarkMode
+            ? 'radial-gradient(ellipse at center, transparent 54%, rgba(2, 6, 23, 0.42) 82%, rgba(0, 0, 0, 0.78) 100%)'
+            : 'radial-gradient(ellipse at center, transparent 60%, rgba(15, 23, 42, 0.08) 88%, rgba(15, 23, 42, 0.22) 100%)',
+        }}
+      />
+    </>
   );
 }
