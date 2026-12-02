@@ -120,7 +120,7 @@ export default function HolographicBrainV2({
 
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        0.38,
+        0.35,
         0.35,
         0.78
       );
@@ -295,7 +295,7 @@ export default function HolographicBrainV2({
         : 0.0045 - finaleWeight * 0.0018;
 
       if (bloomPass) {
-        const darkBloom = 0.38 + finaleWeight * 0.28 + speedFactor * 0.06;
+        const darkBloom = 0.35 + finaleWeight * 0.25 + speedFactor * 0.05;
         const lightBloom = 0.16 + finaleWeight * 0.18;
         bloomPass.strength = isDark ? darkBloom : lightBloom;
         bloomPass.radius = isDark ? 0.35 : 0.28;

@@ -205,11 +205,340 @@ export function createWelcomeAndFlightScene(opts: {
 
   // =========================================================================
   // 1. HERO PERIPHERAL DEEP-SPACE UNIVERSE (0% WELCOME SCREEN)
+  //    5 Live-Moving 3D Cosmic Elements (GPU Points, 3D Meshes, GLSL Shaders)
   // =========================================================================
   const spaceGroup = new THREE.Group();
   scene.add(spaceGroup);
 
-  const createHeroSpiralGalaxy = (cfg: {
+  // -------------------------------------------------------------------------
+  // ELEMENT 5: DIAGONAL BLUE-PURPLE MILKY WAY BACKDROP (Deep Background)
+  // -------------------------------------------------------------------------
+  const milkyWayGroup = new THREE.Group();
+  milkyWayGroup.position.set(0.0, 0.4, -31.0);
+  milkyWayGroup.rotation.z = 0.48;
+  spaceGroup.add(milkyWayGroup);
+
+  const milkyWayBandUniforms = { uTime: { value: 0 }, uOpacity: { value: 0.4 } };
+  const milkyWayBandMat = track(
+    new THREE.ShaderMaterial({
+      uniforms: milkyWayBandUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        ${GLSL_FBM}
+        void main() {
+          if (uOpacity <= 0.005) discard;
+          vec2 p = (vUv - vec2(0.5)) * 2.0;
+          float bandProfile = exp(-pow(p.y * 2.35, 2.0));
+          float endFade = smoothstep(1.0, 0.18, abs(p.x));
+          if (bandProfile * endFade < 0.005) discard;
+
+          vec2 flowUv = vec2(p.x * 2.4 - uTime * 0.014, p.y * 2.8 + uTime * 0.008);
+          float q1 = fbm(flowUv);
+          float q2 = fbm(flowUv * 1.85 + vec2(q1 * 1.1, -q1 * 0.7));
+          float mist = smoothstep(0.18, 0.88, q1 * 0.52 + q2 * 0.48);
+
+          // Great Rift dark dust lane slicing organically along the galactic plane
+          float riftWarp = (q1 - 0.5) * 0.42 + (q2 - 0.5) * 0.24;
+          float riftNoise = fbm(vec2(p.x * 4.5 - uTime * 0.018, p.y * 5.0 + 2.7));
+          float riftMask = 1.0 - 0.84 * exp(-pow((p.y + riftWarp) * 6.8, 2.0)) * smoothstep(0.25, 0.78, riftNoise);
+
+          // Midnight-blue flank vs cosmic indigo-violet flank + restrained misty starry core
+          float flankMix = smoothstep(-0.55, 0.55, p.y + (q1 - 0.5) * 0.35);
+          vec3 blueFlank = vec3(0.05, 0.18, 0.54);
+          vec3 violetFlank = vec3(0.26, 0.09, 0.52);
+          vec3 starryCore = vec3(0.32, 0.40, 0.72) * exp(-pow(p.y * 4.8, 2.0)) * 0.58;
+
+          vec3 col = (mix(blueFlank, violetFlank, flankMix) * mist + starryCore * (0.45 + 0.55 * q2)) * riftMask;
+          float alpha = clamp(bandProfile * endFade * (0.35 + 0.65 * mist) * riftMask * uOpacity, 0.0, 1.0);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    })
+  );
+  const milkyWayBandMesh = new THREE.Mesh(
+    track(new THREE.PlaneGeometry(70, 26)),
+    milkyWayBandMat
+  );
+  milkyWayGroup.add(milkyWayBandMesh);
+
+  const mwStarCount = isMobile ? 1800 : 4200;
+  const mwGeo = track(new THREE.BufferGeometry());
+  const mwPos = new Float32Array(mwStarCount * 3);
+  const mwCol = new Float32Array(mwStarCount * 3);
+  const mwSizes = new Float32Array(mwStarCount);
+  const mwPhases = new Float32Array(mwStarCount);
+  const mwDrifts = new Float32Array(mwStarCount);
+  const mwPal = [
+    new THREE.Color('#dbeafe'),
+    new THREE.Color('#60a5fa'),
+    new THREE.Color('#1d4ed8'),
+    new THREE.Color('#c4b5fd'),
+    new THREE.Color('#7c3aed'),
+    new THREE.Color('#fef3c7'),
+  ];
+
+  for (let i = 0; i < mwStarCount; i++) {
+    const x = (Math.random() - 0.5) * 66;
+    const isBand = Math.random() < 0.82;
+    const y = isBand ? gaussianRandom() * 3.2 : (Math.random() - 0.5) * 28;
+    const z = (Math.random() - 0.5) * 9.5;
+    // Leave subtle dark rift gap near band center for contrast
+    const riftBias = Math.abs(y) < 0.35 && Math.random() < 0.55 ? (y >= 0 ? 0.55 : -0.55) : 0;
+    mwPos[i * 3] = x;
+    mwPos[i * 3 + 1] = y + riftBias;
+    mwPos[i * 3 + 2] = z;
+
+    const c =
+      y + riftBias < -0.2
+        ? mwPal[Math.random() < 0.7 ? (Math.random() < 0.5 ? 1 : 2) : 0]
+        : y + riftBias > 0.2
+          ? mwPal[Math.random() < 0.7 ? (Math.random() < 0.5 ? 3 : 4) : 0]
+          : mwPal[Math.random() < 0.3 ? 5 : 0];
+    const bright = 0.28 + Math.random() * 0.62;
+    mwCol[i * 3] = c.r * bright;
+    mwCol[i * 3 + 1] = c.g * bright;
+    mwCol[i * 3 + 2] = c.b * bright;
+    mwSizes[i] = isBand ? 0.08 + Math.random() * 0.16 : 0.06 + Math.random() * 0.12;
+    mwPhases[i] = Math.random() * Math.PI * 2;
+    mwDrifts[i] = 0.04 + Math.random() * 0.08;
+  }
+  mwGeo.setAttribute('position', new THREE.BufferAttribute(mwPos, 3));
+  mwGeo.setAttribute('color', new THREE.BufferAttribute(mwCol, 3));
+  mwGeo.setAttribute('aSize', new THREE.BufferAttribute(mwSizes, 1));
+  mwGeo.setAttribute('aPhase', new THREE.BufferAttribute(mwPhases, 1));
+  mwGeo.setAttribute('aDrift', new THREE.BufferAttribute(mwDrifts, 1));
+
+  const mwStarUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 1 },
+    uPixelRatio: { value: pixelRatio },
+  };
+  const mwStarMat = track(
+    new THREE.ShaderMaterial({
+      uniforms: mwStarUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        attribute float aSize;
+        attribute float aPhase;
+        attribute float aDrift;
+        attribute vec3 color;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        varying vec3 vColor;
+        varying float vTwinkle;
+        void main() {
+          vColor = color;
+          vTwinkle = 0.62 + 0.38 * sin(uTime * 1.45 + aPhase);
+          vec3 drifted = position;
+          drifted.x = mod(position.x + uTime * aDrift + 33.0, 66.0) - 33.0;
+          drifted.y += sin(uTime * 0.25 + aPhase) * 0.14;
+          vec4 mvPosition = modelViewMatrix * vec4(drifted, 1.0);
+          float dist = max(-mvPosition.z, 1.0);
+          gl_PointSize = clamp(aSize * uPixelRatio * (340.0 / dist), 1.0, 14.0);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vTwinkle;
+        void main() {
+          if (uOpacity <= 0.005) discard;
+          vec2 c = gl_PointCoord - vec2(0.5);
+          float d = length(c);
+          if (d > 0.5) discard;
+          float glow = exp(-d * d * 18.0);
+          gl_FragColor = vec4(vColor * vTwinkle, glow * uOpacity);
+        }
+      `,
+    })
+  );
+  milkyWayGroup.add(new THREE.Points(mwGeo, mwStarMat));
+
+  // -------------------------------------------------------------------------
+  // ELEMENT 4: FLOWING PURPLE-MAGENTA NEBULA RIDGE (Mid-Left / Upper Hero)
+  // -------------------------------------------------------------------------
+  const nebulaRidgeGroup = new THREE.Group();
+  nebulaRidgeGroup.position.set(-9.2, 1.6, -21.5);
+  spaceGroup.add(nebulaRidgeGroup);
+
+  const createVolumetricNebulaLayer = (
+    w: number,
+    h: number,
+    zOff: number,
+    rotZ: number,
+    seed: number,
+    baseOpacity: number
+  ) => {
+    const uniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: baseOpacity },
+      uSeed: { value: seed },
+    };
+    const mat = track(
+      new THREE.ShaderMaterial({
+        uniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          uniform float uSeed;
+          varying vec2 vUv;
+          ${GLSL_FBM}
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 p = (vUv - vec2(0.5)) * 2.0;
+            float rEllip = length(vec2(p.x * 0.92, p.y * 1.08));
+            if (rEllip > 1.0) discard;
+
+            vec2 sp = p * 1.85 + vec2(uSeed, uSeed * 0.7);
+            vec2 warp = vec2(
+              fbm(sp + vec2(uTime * 0.042, -uTime * 0.028)),
+              fbm(sp + vec2(4.1, 2.7) + vec2(-uTime * 0.032, uTime * 0.036))
+            );
+            float cloud = fbm(sp + warp * 1.45);
+            float fineCurl = fbm(sp * 2.25 - warp * 1.1 + vec2(uTime * 0.02, 0.0));
+
+            // Dark billowing cosmic dust ridges carving deeply across gas
+            float ridgeSignal = fbm(sp * 1.65 + warp * 1.85 + vec2(8.3, 1.9));
+            float dustRidge = smoothstep(0.32, 0.76, ridgeSignal);
+            float gasDensity = smoothstep(0.24, 0.86, cloud * 0.65 + fineCurl * 0.35);
+
+            vec3 royalPurple = vec3(0.28, 0.05, 0.56);
+            vec3 magentaPink = vec3(0.88, 0.14, 0.54);
+            vec3 brightRim = vec3(0.98, 0.42, 0.78);
+
+            float magentaMix = smoothstep(0.36, 0.82, fineCurl * 0.7 + cloud * 0.3);
+            vec3 col = mix(royalPurple, magentaPink, magentaMix);
+            float ridgeRim = pow(clamp(1.0 - abs(ridgeSignal * 2.0 - 1.0), 0.0, 1.0), 3.0) * dustRidge;
+            col += brightRim * ridgeRim * 0.52;
+            col *= (0.14 + 0.86 * dustRidge);
+
+            float edgeFade = smoothstep(1.0, 0.32, rEllip);
+            float alpha = clamp(gasDensity * edgeFade * (0.28 + 0.72 * dustRidge) * uOpacity, 0.0, 1.0);
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
+      })
+    );
+    const mesh = new THREE.Mesh(track(new THREE.PlaneGeometry(w, h)), mat);
+    mesh.position.z = zOff;
+    mesh.rotation.z = rotZ;
+    nebulaRidgeGroup.add(mesh);
+    return { mesh, uniforms, baseOpacity };
+  };
+
+  const ridgeLayers = [
+    createVolumetricNebulaLayer(20.0, 14.5, -2.8, 0.24, 1.3, 0.34),
+    createVolumetricNebulaLayer(17.5, 12.2, 0.0, -0.18, 4.7, 0.28),
+    createVolumetricNebulaLayer(14.5, 10.2, 2.2, 0.42, 8.2, 0.22),
+  ];
+
+  // Sparkling 4-point diffraction stars embedded inside the purple-magenta nebula ridge
+  const ridgeStarN = isMobile ? 90 : 180;
+  const ridgeStarGeo = track(new THREE.BufferGeometry());
+  const ridgeStarPos = new Float32Array(ridgeStarN * 3);
+  const ridgeStarCol = new Float32Array(ridgeStarN * 3);
+  const ridgeStarSizes = new Float32Array(ridgeStarN);
+  const ridgeStarPhases = new Float32Array(ridgeStarN);
+  const ridgeStarPal = [
+    new THREE.Color('#ffffff'),
+    new THREE.Color('#fbcfe8'),
+    new THREE.Color('#f472b6'),
+    new THREE.Color('#e9d5ff'),
+    new THREE.Color('#bae6fd'),
+  ];
+  for (let i = 0; i < ridgeStarN; i++) {
+    ridgeStarPos[i * 3] = (Math.random() - 0.5) * 15.0;
+    ridgeStarPos[i * 3 + 1] = (Math.random() - 0.5) * 10.5;
+    ridgeStarPos[i * 3 + 2] = (Math.random() - 0.5) * 5.2;
+    const c = ridgeStarPal[i % ridgeStarPal.length];
+    const b = 0.6 + Math.random() * 0.4;
+    ridgeStarCol[i * 3] = c.r * b;
+    ridgeStarCol[i * 3 + 1] = c.g * b;
+    ridgeStarCol[i * 3 + 2] = c.b * b;
+    ridgeStarSizes[i] = i % 9 === 0 ? 0.48 : 0.16 + Math.random() * 0.22;
+    ridgeStarPhases[i] = Math.random() * Math.PI * 2;
+  }
+  ridgeStarGeo.setAttribute('position', new THREE.BufferAttribute(ridgeStarPos, 3));
+  ridgeStarGeo.setAttribute('color', new THREE.BufferAttribute(ridgeStarCol, 3));
+  ridgeStarGeo.setAttribute('aSize', new THREE.BufferAttribute(ridgeStarSizes, 1));
+  ridgeStarGeo.setAttribute('aPhase', new THREE.BufferAttribute(ridgeStarPhases, 1));
+
+  const ridgeStarUniforms = {
+    uTime: { value: 0 },
+    uOpacity: { value: 0.92 },
+    uMap: { value: starGlintTex },
+    uPixelRatio: { value: pixelRatio },
+  };
+  const ridgeStarMat = track(
+    new THREE.ShaderMaterial({
+      uniforms: ridgeStarUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        attribute float aSize;
+        attribute float aPhase;
+        attribute vec3 color;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        varying vec3 vColor;
+        varying float vTwinkle;
+        void main() {
+          vColor = color;
+          vTwinkle = 0.45 + 0.55 * sin(uTime * 2.1 + aPhase);
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          float dist = max(-mvPosition.z, 1.0);
+          gl_PointSize = clamp(aSize * uPixelRatio * (320.0 / dist), 1.5, 36.0);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uMap;
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vTwinkle;
+        void main() {
+          if (uOpacity <= 0.005) discard;
+          vec4 tex = texture2D(uMap, gl_PointCoord);
+          if (tex.a < 0.02) discard;
+          gl_FragColor = vec4(vColor * (0.75 + 0.55 * vTwinkle), tex.a * vTwinkle * uOpacity);
+        }
+      `,
+    })
+  );
+  nebulaRidgeGroup.add(new THREE.Points(ridgeStarGeo, ridgeStarMat));
+
+  // -------------------------------------------------------------------------
+  // ELEMENTS 1 & 2: REAL 3D KEPLERIAN ROTATING SPIRAL GALAXIES (12,800+ PTS)
+  // -------------------------------------------------------------------------
+  const createHeroKeplerianGalaxy = (cfg: {
     x: number;
     y: number;
     z: number;
@@ -217,98 +546,310 @@ export function createWelcomeAndFlightScene(opts: {
     tiltX: number;
     tiltY: number;
     tiltZ: number;
-    coreHex: string;
-    midHex: string;
-    outerHex: string;
+    rotDir: number;
+    coreHexes: string[];
+    armHexes: string[];
+    clusterHexes: string[];
+    dustHexes: string[];
   }) => {
     const group = new THREE.Group();
     group.position.set(cfg.x, cfg.y, cfg.z);
     group.rotation.set(cfg.tiltX, cfg.tiltY, cfg.tiltZ);
 
-    const count = isMobile ? 1200 : 2800;
+    const starCount = isMobile ? 6200 : 12800;
+    const dustCount = isMobile ? 650 : 1400;
+
     const geo = track(new THREE.BufferGeometry());
-    const pos = new Float32Array(count * 3);
-    const col = new Float32Array(count * 3);
-    const cCore = new THREE.Color(cfg.coreHex);
-    const cMid = new THREE.Color(cfg.midHex);
-    const cOuter = new THREE.Color(cfg.outerHex);
+    const pos = new Float32Array(starCount * 3);
+    const col = new Float32Array(starCount * 3);
+    const aRadius = new Float32Array(starCount);
+    const aBaseAngle = new Float32Array(starCount);
+    const aHeight = new Float32Array(starCount);
+    const aSpeed = new Float32Array(starCount);
+    const aSize = new Float32Array(starCount);
+    const aPhase = new Float32Array(starCount);
+    const aIsWisp = new Float32Array(starCount);
+
+    const coreColors = cfg.coreHexes.map((h) => new THREE.Color(h));
+    const armColors = cfg.armHexes.map((h) => new THREE.Color(h));
+    const clusterColors = cfg.clusterHexes.map((h) => new THREE.Color(h));
     const tmp = new THREE.Color();
 
-    for (let i = 0; i < count; i++) {
-      const r = Math.pow(Math.random(), 1.5) * cfg.radius;
-      const arm = i % 3;
-      const angle =
-        (arm / 3) * Math.PI * 2 +
-        Math.log(1 + r * 1.4) * 2.8 +
-        gaussianRandom() * (0.22 + (r / cfg.radius) * 0.35);
+    for (let i = 0; i < starCount; i++) {
+      const role = i / starCount;
+      let r: number;
+      let angle: number;
+      let y: number;
+      let isWisp = 0.0;
+
+      if (role < 0.18) {
+        // Blazing central galactic bulge
+        r = Math.pow(Math.random(), 1.85) * (cfg.radius * 0.28);
+        angle = Math.random() * Math.PI * 2;
+        y = gaussianRandom() * (0.34 * Math.exp(-r * 1.4) + 0.05);
+        tmp.copy(coreColors[i % coreColors.length]).lerp(armColors[0], (r / (cfg.radius * 0.28)) * 0.28);
+        aSize[i] = 0.14 + Math.random() * 0.16;
+      } else if (role < 0.8) {
+        // Logarithmic sweeping spiral arms + gold/blue cluster knots
+        r = 0.35 + Math.pow(Math.random(), 1.25) * (cfg.radius - 0.35);
+        const arm = i % 3;
+        const spiralTwist = Math.log(1.0 + r * 1.45) * 3.1 * cfg.rotDir;
+        const spread = (0.14 + (r / cfg.radius) * 0.36) * gaussianRandom();
+        angle = (arm / 3) * Math.PI * 2 + spiralTwist + spread;
+        y = gaussianRandom() * (0.22 * Math.exp(-r * 0.38) + 0.045);
+
+        const t = r / cfg.radius;
+        if (Math.random() < 0.14 && t > 0.22) {
+          tmp.copy(clusterColors[i % clusterColors.length]);
+          aSize[i] = 0.14 + Math.random() * 0.18;
+        } else {
+          const armIdx = Math.min(armColors.length - 1, Math.floor(t * armColors.length));
+          const nextIdx = Math.min(armColors.length - 1, armIdx + 1);
+          const localT = t * armColors.length - armIdx;
+          tmp.copy(armColors[armIdx]).lerp(armColors[nextIdx], localT);
+          if (t < 0.26) tmp.lerp(coreColors[0], (0.26 - t) / 0.26);
+          aSize[i] = 0.08 + Math.random() * 0.13;
+        }
+      } else {
+        // Layered 3D volumetric nebula wisps along spiral ridges (replaces flat textured plane)
+        r = 0.2 + Math.pow(Math.random(), 1.15) * (cfg.radius * 0.96);
+        const arm = i % 3;
+        const spiralTwist = Math.log(1.0 + r * 1.45) * 3.1 * cfg.rotDir;
+        angle = (arm / 3) * Math.PI * 2 + spiralTwist + gaussianRandom() * 0.38;
+        y = gaussianRandom() * (0.26 * Math.exp(-r * 0.32) + 0.06);
+        isWisp = 1.0;
+
+        const t = r / cfg.radius;
+        if (t < 0.24) {
+          tmp.copy(coreColors[1 % coreColors.length]);
+        } else {
+          const aIdx = Math.min(armColors.length - 1, Math.floor(t * armColors.length));
+          tmp.copy(armColors[aIdx]);
+        }
+        aSize[i] = 0.42 + Math.random() * 0.48;
+      }
+
+      aRadius[i] = r;
+      aBaseAngle[i] = angle;
+      aHeight[i] = y;
+      aSpeed[i] = 0.36 + (Math.random() - 0.5) * 0.06;
+      aPhase[i] = Math.random() * Math.PI * 2;
+      aIsWisp[i] = isWisp;
+
       pos[i * 3] = Math.cos(angle) * r;
-      pos[i * 3 + 1] = gaussianRandom() * (0.35 * Math.exp(-r * 0.45) + 0.08);
+      pos[i * 3 + 1] = y;
       pos[i * 3 + 2] = Math.sin(angle) * r;
 
-      const t = r / cfg.radius;
-      if (t < 0.3) tmp.copy(cCore).lerp(cMid, t / 0.3);
-      else tmp.copy(cMid).lerp(cOuter, (t - 0.3) / 0.7);
-      col[i * 3] = tmp.r;
-      col[i * 3 + 1] = tmp.g;
-      col[i * 3 + 2] = tmp.b;
+      const bright = isWisp > 0.5 ? 0.28 + Math.random() * 0.22 : 0.65 + Math.random() * 0.35;
+      col[i * 3] = tmp.r * bright;
+      col[i * 3 + 1] = tmp.g * bright;
+      col[i * 3 + 2] = tmp.b * bright;
     }
+
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('aRadius', new THREE.BufferAttribute(aRadius, 1));
+    geo.setAttribute('aBaseAngle', new THREE.BufferAttribute(aBaseAngle, 1));
+    geo.setAttribute('aHeight', new THREE.BufferAttribute(aHeight, 1));
+    geo.setAttribute('aSpeed', new THREE.BufferAttribute(aSpeed, 1));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(aSize, 1));
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(aPhase, 1));
+    geo.setAttribute('aIsWisp', new THREE.BufferAttribute(aIsWisp, 1));
 
-    const ptsMat = track(
-      new THREE.PointsMaterial({
-        size: 0.16,
-        map: softDotTex,
-        vertexColors: true,
+    const uniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0.92 },
+      uRotDir: { value: cfg.rotDir },
+      uPixelRatio: { value: pixelRatio },
+    };
+
+    const mat = track(
+      new THREE.ShaderMaterial({
+        uniforms,
         transparent: true,
-        opacity: 0.9,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        vertexShader: `
+          attribute float aRadius;
+          attribute float aBaseAngle;
+          attribute float aHeight;
+          attribute float aSpeed;
+          attribute float aSize;
+          attribute float aPhase;
+          attribute float aIsWisp;
+          attribute vec3 color;
+          uniform float uTime;
+          uniform float uRotDir;
+          uniform float uPixelRatio;
+          varying vec3 vColor;
+          varying float vAlpha;
+          varying float vIsWisp;
+          void main() {
+            // Differential Keplerian orbital rotation in shader
+            float angle = aBaseAngle + (uTime * aSpeed * uRotDir) / (aRadius + 0.4);
+            vec3 orbPos = vec3(cos(angle) * aRadius, aHeight, sin(angle) * aRadius);
+            vec4 mvPosition = modelViewMatrix * vec4(orbPos, 1.0);
+            float dist = max(-mvPosition.z, 1.0);
+            float twinkle = aIsWisp > 0.5 ? 1.0 : (0.72 + 0.28 * sin(uTime * 2.2 + aPhase));
+            vColor = color;
+            vAlpha = twinkle;
+            vIsWisp = aIsWisp;
+            gl_PointSize = clamp(aSize * uPixelRatio * (270.0 / dist), 1.2, 34.0);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: `
+          uniform float uOpacity;
+          varying vec3 vColor;
+          varying float vAlpha;
+          varying float vIsWisp;
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 c = gl_PointCoord - vec2(0.5);
+            float d = length(c);
+            if (d > 0.5) discard;
+            float falloff = vIsWisp > 0.5 ? exp(-d * d * 7.5) * 0.28 : exp(-d * d * 17.5);
+            gl_FragColor = vec4(vColor * vAlpha, falloff * uOpacity);
+          }
+        `,
       })
     );
-    group.add(new THREE.Points(geo, ptsMat));
+    group.add(new THREE.Points(geo, mat));
 
-    const glowTex = track(
-      createProceduralNebulaTexture(
-        `rgba(${Math.round(cCore.r * 255)}, ${Math.round(cCore.g * 255)}, ${Math.round(cCore.b * 255)}, 0.42)`,
-        `rgba(${Math.round(cMid.r * 255)}, ${Math.round(cMid.g * 255)}, ${Math.round(cMid.b * 255)}, 0.22)`,
-        `rgba(${Math.round(cOuter.r * 255)}, ${Math.round(cOuter.g * 255)}, ${Math.round(cOuter.b * 255)}, 0.05)`,
-        256
-      )
-    );
-    const glowMat = track(
-      new THREE.MeshBasicMaterial({
-        map: glowTex,
+    // Inner dark dusty tendrils tucked inside the concave spiral arm inner edges
+    const dustGeo = track(new THREE.BufferGeometry());
+    const dustPos = new Float32Array(dustCount * 3);
+    const dustCol = new Float32Array(dustCount * 3);
+    const dustRadius = new Float32Array(dustCount);
+    const dustBaseAng = new Float32Array(dustCount);
+    const dustHeight = new Float32Array(dustCount);
+    const dustSize = new Float32Array(dustCount);
+    const dPal = cfg.dustHexes.map((h) => new THREE.Color(h));
+
+    for (let i = 0; i < dustCount; i++) {
+      const r = 0.4 + Math.pow(Math.random(), 1.25) * (cfg.radius * 0.72);
+      const arm = i % 3;
+      const twist = Math.log(1.0 + r * 1.45) * 3.1 * cfg.rotDir - 0.16 * cfg.rotDir;
+      const angle = (arm / 3) * Math.PI * 2 + twist + gaussianRandom() * 0.14;
+      const y = gaussianRandom() * 0.09;
+      dustRadius[i] = r;
+      dustBaseAng[i] = angle;
+      dustHeight[i] = y;
+      dustSize[i] = 0.45 + Math.random() * 0.42;
+      dustPos[i * 3] = Math.cos(angle) * r;
+      dustPos[i * 3 + 1] = y;
+      dustPos[i * 3 + 2] = Math.sin(angle) * r;
+      const c = dPal[i % dPal.length];
+      dustCol[i * 3] = c.r;
+      dustCol[i * 3 + 1] = c.g;
+      dustCol[i * 3 + 2] = c.b;
+    }
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
+    dustGeo.setAttribute('aRadius', new THREE.BufferAttribute(dustRadius, 1));
+    dustGeo.setAttribute('aBaseAngle', new THREE.BufferAttribute(dustBaseAng, 1));
+    dustGeo.setAttribute('aHeight', new THREE.BufferAttribute(dustHeight, 1));
+    dustGeo.setAttribute('aSize', new THREE.BufferAttribute(dustSize, 1));
+
+    const dustUniforms = {
+      uTime: { value: 0 },
+      uOpacity: { value: 0.48 },
+      uRotDir: { value: cfg.rotDir },
+      uPixelRatio: { value: pixelRatio },
+    };
+    const dustMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: dustUniforms,
         transparent: true,
-        opacity: 0.34,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
+        blending: THREE.NormalBlending,
+        vertexShader: `
+          attribute float aRadius;
+          attribute float aBaseAngle;
+          attribute float aHeight;
+          attribute float aSize;
+          attribute vec3 color;
+          uniform float uTime;
+          uniform float uRotDir;
+          uniform float uPixelRatio;
+          varying vec3 vColor;
+          void main() {
+            float angle = aBaseAngle + (uTime * 0.34 * uRotDir) / (aRadius + 0.4);
+            vec3 orbPos = vec3(cos(angle) * aRadius, aHeight, sin(angle) * aRadius);
+            vec4 mvPosition = modelViewMatrix * vec4(orbPos, 1.0);
+            float dist = max(-mvPosition.z, 1.0);
+            vColor = color;
+            gl_PointSize = clamp(aSize * uPixelRatio * (270.0 / dist), 1.5, 30.0);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: `
+          uniform float uOpacity;
+          varying vec3 vColor;
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 c = gl_PointCoord - vec2(0.5);
+            float d = length(c);
+            if (d > 0.5) discard;
+            float falloff = exp(-d * d * 7.5);
+            gl_FragColor = vec4(vColor, falloff * uOpacity);
+          }
+        `,
       })
     );
-    const glowPlane = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(cfg.radius * 1.65, cfg.radius * 1.65)),
-      glowMat
-    );
-    glowPlane.rotation.x = Math.PI / 2;
-    group.add(glowPlane);
+    group.add(new THREE.Points(dustGeo, dustMat));
 
     spaceGroup.add(group);
-    return { group, ptsMat, glowMat };
+    return { group, uniforms, dustUniforms };
   };
 
-  // Top-Left: Tilted 3D Purple/Violet Gargantua Black Hole + Purple-Pink Nebula
+  // Element 1: Bottom-Left Golden-Blue Rotating 3D Spiral Galaxy (12,800+ points)
+  const heroGoldBlueGalaxy = createHeroKeplerianGalaxy({
+    x: -11.4,
+    y: -4.5,
+    z: -16.5,
+    radius: 5.4,
+    tiltX: 0.94,
+    tiltY: 0.3,
+    tiltZ: 0.34,
+    rotDir: 1.0,
+    coreHexes: ['#fffbeb', '#fef08a', '#fbbf24'],
+    armHexes: ['#38bdf8', '#2563eb', '#1d4ed8', '#1e3a8a'],
+    clusterHexes: ['#fde68a', '#fbbf24', '#93c5fd'],
+    dustHexes: ['#08060a', '#1c1008', '#090d1c'],
+  });
+
+  // Element 2: Bottom-Right Purple-Gold Rotating 3D Spiral Galaxy (12,800+ points)
+  const heroPurpleGoldGalaxy = createHeroKeplerianGalaxy({
+    x: 11.4,
+    y: -4.5,
+    z: -16.5,
+    radius: 5.1,
+    tiltX: 0.88,
+    tiltY: -0.32,
+    tiltZ: -0.32,
+    rotDir: -1.0,
+    coreHexes: ['#fff7ed', '#fdba74', '#f59e0b'],
+    armHexes: ['#e9d5ff', '#a855f7', '#7c3aed', '#4c1d95'],
+    clusterHexes: ['#fed7aa', '#f59e0b', '#ddd6fe'],
+    dustHexes: ['#08040e', '#170a24', '#160c08'],
+  });
+
+  // -------------------------------------------------------------------------
+  // ELEMENT 3: REAL 3D SWIRLING PURPLE GARGANTUA BLACK HOLE (Top-Left)
+  // -------------------------------------------------------------------------
   const heroBHGroup = new THREE.Group();
-  heroBHGroup.position.set(-10.8, 5.0, -16);
+  heroBHGroup.position.set(-10.8, 4.9, -16.0);
   spaceGroup.add(heroBHGroup);
 
   const heroBHSphereMat = track(
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 1 })
   );
   heroBHGroup.add(
-    new THREE.Mesh(track(new THREE.SphereGeometry(1.15, 48, 48)), heroBHSphereMat)
+    new THREE.Mesh(track(new THREE.SphereGeometry(1.16, 48, 48)), heroBHSphereMat)
   );
 
+  // Event Horizon crisp white-gold photon ring + electric-violet/lavender/icy-blue lensing arches
   const heroBHUniforms = { uTime: { value: 0 }, uOpacity: { value: 1 } };
   const heroBHMat = track(
     new THREE.ShaderMaterial({
@@ -328,24 +869,39 @@ export function createWelcomeAndFlightScene(opts: {
         uniform float uTime;
         uniform float uOpacity;
         varying vec2 vUv;
+        ${GLSL_FBM}
         void main() {
           if (uOpacity <= 0.005) discard;
           vec2 p = (vUv - vec2(0.5)) * 2.0;
           float r = length(p);
           if (r > 1.0) discard;
-          float photon = exp(-pow((r - 0.305) * 62.0, 2.0)) * 1.55;
-          float arch = exp(-pow((r - 0.37) * 14.0, 2.0)) * (0.3 + 0.7 * pow(abs(p.y) / max(r, 0.001), 1.4));
-          float cut = smoothstep(0.288, 0.304, r);
-          float outer = smoothstep(1.0, 0.55, r);
-          vec3 col = vec3(0.97, 0.91, 1.0) * photon + vec3(0.76, 0.28, 0.94) * arch * 0.85;
-          gl_FragColor = vec4(col * cut, clamp((photon + arch) * cut * outer * uOpacity, 0.0, 1.0));
+
+          float ang = atan(p.y, p.x);
+          float swirl = fbm(vec2(ang * 3.0 - uTime * 0.9, r * 9.0 + uTime * 0.4));
+
+          // Razor-thin white-gold photon sphere rim around #000000 horizon
+          float photonRing = exp(-pow((r - 0.285) * 78.0, 2.0)) * 1.45;
+          // Relativistic violet, lavender & icy-blue lensing arches curving over/under horizon
+          float polarBias = 0.25 + 0.75 * pow(abs(p.y) / max(r, 0.001), 1.35);
+          float archViolet = exp(-pow((r - 0.345) * 16.0, 2.0)) * polarBias * (0.65 + 0.45 * swirl);
+          float archIceBlue = exp(-pow((r - 0.388) * 19.0, 2.0)) * polarBias * (0.5 + 0.5 * swirl);
+
+          float innerCut = smoothstep(0.272, 0.285, r);
+          float outerFade = smoothstep(0.94, 0.5, r);
+
+          vec3 col = vec3(1.0, 0.95, 0.84) * photonRing
+                   + mix(vec3(0.55, 0.22, 0.96), vec3(0.84, 0.70, 1.0), swirl) * archViolet * 0.88
+                   + vec3(0.42, 0.84, 1.0) * archIceBlue * 0.52;
+
+          gl_FragColor = vec4(col * innerCut, clamp((photonRing + archViolet + archIceBlue) * innerCut * outerFade * uOpacity, 0.0, 1.0));
         }
       `,
     })
   );
-  const heroBHPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(7.6, 7.6)), heroBHMat);
+  const heroBHPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(8.2, 8.2)), heroBHMat);
   heroBHGroup.add(heroBHPlane);
 
+  // Tilted 3D rugged dust accretion disk with fiery orange-gold inner streak & polar swirling violet plasma
   const heroBHDiskUniforms = { uTime: { value: 0 }, uOpacity: { value: 1 } };
   const heroBHDiskMat = track(
     new THREE.ShaderMaterial({
@@ -369,49 +925,133 @@ export function createWelcomeAndFlightScene(opts: {
         void main() {
           if (uOpacity <= 0.005) discard;
           float r = length(vPos.xy);
-          float normR = clamp((r - 1.32) / 3.08, 0.0, 1.0);
-          float ang = atan(vPos.y, vPos.x) + uTime * (0.95 - normR * 0.45) + 1.8 / (normR + 0.25);
-          vec2 nc = vec2(cos(ang), sin(ang)) * (2.2 + normR * 3.2);
-          float flow = smoothstep(0.2, 0.9, fbm(nc));
-          float rim = exp(-normR * 14.0) * 1.25;
-          float mask = smoothstep(0.0, 0.08, normR) * smoothstep(1.0, 0.26, normR);
-          vec3 col = mix(vec3(0.97, 0.92, 1.0), vec3(0.92, 0.28, 0.65), smoothstep(0.0, 0.4, normR));
-          col = mix(col, vec3(0.48, 0.14, 0.85), smoothstep(0.4, 1.0, normR));
-          gl_FragColor = vec4(col * (0.8 + 0.5 * flow), clamp((flow + rim) * mask * uOpacity, 0.0, 1.0));
+          float normR = clamp((r - 1.2) / 3.65, 0.0, 1.0);
+          float ang = atan(vPos.y, vPos.x);
+
+          // Polar swirling plasma + inward spiral shear
+          float swirlAng = ang + uTime * (1.28 - normR * 0.62) + 2.35 / (normR + 0.18);
+          vec2 nc = vec2(cos(swirlAng), sin(swirlAng)) * (2.1 + normR * 3.8);
+          float plasma = fbm(nc);
+          float filament = smoothstep(0.16, 0.88, plasma);
+
+          // Dark, rugged cosmic dust lanes slicing across the violet plasma disk
+          vec2 dc = vec2(cos(swirlAng * 1.15 - 0.5), sin(swirlAng * 1.15 - 0.5)) * (3.4 + normR * 4.2);
+          float dustNoise = fbm(dc);
+          float dustRift = smoothstep(0.24, 0.68, dustNoise);
+
+          // Fiery orange-gold inner relativistic streak slicing around the inner event horizon rim
+          float innerHotStreak = exp(-normR * 12.5) * (0.72 + 0.55 * filament);
+          float midViolet = smoothstep(0.06, 0.35, normR) * smoothstep(0.96, 0.28, normR);
+
+          vec3 orangeGold = mix(vec3(1.0, 0.96, 0.86), vec3(0.98, 0.45, 0.12), smoothstep(0.0, 0.14, normR));
+          vec3 violetLavender = mix(vec3(0.84, 0.68, 1.0), vec3(0.46, 0.18, 0.92), smoothstep(0.18, 0.72, normR));
+          violetLavender = mix(violetLavender, vec3(0.32, 0.72, 0.98), clamp(filament * 0.45 * (1.0 - normR), 0.0, 0.5));
+
+          vec3 col = orangeGold * innerHotStreak * 1.35 + violetLavender * filament * midViolet * (0.35 + 0.85 * dustRift);
+          float mask = smoothstep(0.0, 0.055, normR) * smoothstep(1.0, 0.24, normR);
+          float alpha = clamp((innerHotStreak + filament * dustRift * 0.92) * mask * uOpacity, 0.0, 1.0);
+          gl_FragColor = vec4(col, alpha);
         }
       `,
     })
   );
   const heroBHDiskMesh = new THREE.Mesh(
-    track(new THREE.RingGeometry(1.32, 4.4, 96, 6)),
+    track(new THREE.RingGeometry(1.2, 4.85, 140, 14)),
     heroBHDiskMat
   );
   heroBHDiskMesh.rotation.set(1.18, -0.35, 0.25);
   heroBHGroup.add(heroBHDiskMesh);
 
-  const heroBHNebulaMat = track(
-    new THREE.MeshBasicMaterial({
-      map: track(
-        createProceduralNebulaTexture(
-          'rgba(236, 72, 153, 0.36)',
-          'rgba(139, 92, 246, 0.2)',
-          'rgba(88, 28, 135, 0.04)',
-          256
-        )
-      ),
+  // Dark dust occlusion ring layer to give rugged 3D dust depth against background light
+  const heroBHDustUniforms = { uTime: { value: 0 }, uOpacity: { value: 0.72 } };
+  const heroBHDustMat = track(
+    new THREE.ShaderMaterial({
+      uniforms: heroBHDustUniforms,
       transparent: true,
-      opacity: 0.34,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec3 vPos;
+        void main() {
+          vPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec3 vPos;
+        ${GLSL_FBM}
+        void main() {
+          if (uOpacity <= 0.005) discard;
+          float r = length(vPos.xy);
+          float normR = clamp((r - 1.35) / 3.4, 0.0, 1.0);
+          float ang = atan(vPos.y, vPos.x) + uTime * (1.15 - normR * 0.55) + 2.1 / (normR + 0.2);
+          float clump = fbm(vec2(cos(ang), sin(ang)) * (3.0 + normR * 4.0));
+          float dustBand = smoothstep(0.46, 0.78, clump) * smoothstep(0.06, 0.22, normR) * smoothstep(1.0, 0.3, normR);
+          gl_FragColor = vec4(vec3(0.03, 0.02, 0.06), dustBand * uOpacity);
+        }
+      `,
     })
   );
-  const heroBHNebula = new THREE.Mesh(track(new THREE.PlaneGeometry(11.5, 8.8)), heroBHNebulaMat);
-  heroBHNebula.position.set(-12.2, 2.5, -19);
-  heroBHNebula.rotation.z = 0.22;
-  spaceGroup.add(heroBHNebula);
+  const heroBHDustMesh = new THREE.Mesh(
+    track(new THREE.RingGeometry(1.35, 4.75, 96, 8)),
+    heroBHDustMat
+  );
+  heroBHDustMesh.rotation.set(1.18, -0.35, 0.25);
+  heroBHGroup.add(heroBHDustMesh);
 
-  // Top-Right: Radiant White Hole Singularity (zero hard ring borders)
+  // Orbiting accretion particles spiraling inward toward the event horizon
+  const bhOrbitCount = isMobile ? 200 : 420;
+  const bhOrbitGeo = track(new THREE.BufferGeometry());
+  const bhOrbitPos = new Float32Array(bhOrbitCount * 3);
+  const bhOrbitCol = new Float32Array(bhOrbitCount * 3);
+  const bhOrbitRadii = new Float32Array(bhOrbitCount);
+  const bhOrbitAngles = new Float32Array(bhOrbitCount);
+  const bhOrbitHeights = new Float32Array(bhOrbitCount);
+  const bhOrbitGroup = new THREE.Group();
+  bhOrbitGroup.rotation.set(1.18, -0.35, 0.25);
+  heroBHGroup.add(bhOrbitGroup);
+
+  const bhOrbitPal = [
+    new THREE.Color('#fde68a'),
+    new THREE.Color('#fb923c'),
+    new THREE.Color('#d8b4fe'),
+    new THREE.Color('#8b5cf6'),
+    new THREE.Color('#7dd3fc'),
+  ];
+  for (let i = 0; i < bhOrbitCount; i++) {
+    const r = 1.28 + Math.random() * 3.55;
+    const ang = Math.random() * Math.PI * 2;
+    const h = (Math.random() - 0.5) * 0.24;
+    bhOrbitRadii[i] = r;
+    bhOrbitAngles[i] = ang;
+    bhOrbitHeights[i] = h;
+    bhOrbitPos[i * 3] = Math.cos(ang) * r;
+    bhOrbitPos[i * 3 + 1] = Math.sin(ang) * r;
+    bhOrbitPos[i * 3 + 2] = h;
+    const c = r < 1.9 ? bhOrbitPal[i % 2] : bhOrbitPal[2 + (i % 3)];
+    bhOrbitCol[i * 3] = c.r;
+    bhOrbitCol[i * 3 + 1] = c.g;
+    bhOrbitCol[i * 3 + 2] = c.b;
+  }
+  bhOrbitGeo.setAttribute('position', new THREE.BufferAttribute(bhOrbitPos, 3));
+  bhOrbitGeo.setAttribute('color', new THREE.BufferAttribute(bhOrbitCol, 3));
+  const bhOrbitMat = track(
+    new THREE.PointsMaterial({
+      size: 0.14,
+      map: softDotTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  bhOrbitGroup.add(new THREE.Points(bhOrbitGeo, bhOrbitMat));
+
+  // Top-Right: Crisp White Hole Singularity (3D shader + outward particle stream)
   const heroWHGroup = new THREE.Group();
   heroWHGroup.position.set(10.8, 5.2, -16);
   spaceGroup.add(heroWHGroup);
@@ -491,430 +1131,18 @@ export function createWelcomeAndFlightScene(opts: {
       map: softDotTex,
       vertexColors: true,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.72,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
   );
   heroWHGroup.add(new THREE.Points(heroWHGeo, heroWHStreamMat));
 
-  // Mid-Left (Rose-Pink / Magenta) & Mid-Right (Fiery Crimson-Orange / Gold) 3D Supernova Remnants
-  type HeroSupernovaPalette = {
-    coreHex: string;
-    innerHex: string;
-    midHex: string;
-    outerHex: string;
-    shockHex: string;
-    particleHexes: string[];
-    rotDir: number;
-  };
-
-  const createHeroSupernova = (
-    x: number,
-    y: number,
-    z: number,
-    scale: number,
-    palette: HeroSupernovaPalette
-  ) => {
-    const group = new THREE.Group();
-    group.position.set(x, y, z);
-    group.scale.setScalar(scale);
-
-    const cCore = new THREE.Color(palette.coreHex);
-    const cInner = new THREE.Color(palette.innerHex);
-    const cMid = new THREE.Color(palette.midHex);
-    const cOuter = new THREE.Color(palette.outerHex);
-    const cShock = new THREE.Color(palette.shockHex);
-
-    // Layer A: Facing Radiant Core, Radial Ejecta Tendrils & Multi-Ray Starburst Diffraction Spikes
-    const coreUniforms = {
-      uTime: { value: 0 },
-      uOpacity: { value: 1 },
-      uCoreColor: { value: cCore },
-      uInnerColor: { value: cInner },
-      uMidColor: { value: cMid },
-      uOuterColor: { value: cOuter },
-    };
-    const coreMat = track(
-      new THREE.ShaderMaterial({
-        uniforms: coreUniforms,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        vertexShader: `
-          varying vec2 vUv;
-          void main() {
-            vUv = uv;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform float uTime;
-          uniform float uOpacity;
-          uniform vec3 uCoreColor;
-          uniform vec3 uInnerColor;
-          uniform vec3 uMidColor;
-          uniform vec3 uOuterColor;
-          varying vec2 vUv;
-          ${GLSL_FBM}
-          void main() {
-            if (uOpacity <= 0.005) discard;
-            vec2 p = (vUv - vec2(0.5)) * 2.0;
-            float r = length(p);
-            if (r > 1.0) discard;
-
-            float ang = atan(p.y, p.x);
-            float pulse = 0.94 + 0.06 * sin(uTime * 1.9);
-
-            // Radial explosive tendrils & gaseous ejecta turbulence
-            float nBlast = fbm(vec2(cos(ang) * 2.8 + sin(ang) * 1.3, r * 5.2 - uTime * 0.22));
-            float nSwirl = fbm(p * 3.6 + vec2(uTime * 0.07, -uTime * 0.06));
-            float blastRays = pow(clamp(nBlast * 0.72 + nSwirl * 0.36, 0.0, 1.0), 1.75) * exp(-r * 3.25);
-
-            // Sharp 8-ray multi-length starburst diffraction spikes
-            float hvSpike = exp(-abs(p.y) * 66.0) * exp(-abs(p.x) * 2.2)
-                          + exp(-abs(p.x) * 66.0) * exp(-abs(p.y) * 2.2);
-            vec2 dp = vec2(p.x + p.y, p.x - p.y) * 0.7071;
-            float diagSpike = (exp(-abs(dp.y) * 76.0) * exp(-abs(dp.x) * 3.5)
-                             + exp(-abs(dp.x) * 76.0) * exp(-abs(dp.y) * 3.5)) * 0.62;
-            float subRays = pow(max(0.0, cos(ang * 4.0 + nSwirl * 0.85)), 18.0) * exp(-r * 3.4) * 0.58;
-            float starburst = (hvSpike * 1.15 + diagSpike + subRays) * pulse;
-
-            // Radiant nucleus & saturated coronal cloud (tight falloff to avoid white fog)
-            float nucleus = exp(-r * 15.5) * 1.45 * pulse + exp(-r * 6.5) * 0.48;
-            float corona = exp(-r * 4.8) * (0.28 + 0.52 * nSwirl);
-            float edgeFade = smoothstep(0.92, 0.22, r);
-
-            vec3 col = uCoreColor * (nucleus * 0.85 + starburst * 0.72)
-                     + uInnerColor * (corona * 0.78 + starburst * 0.52)
-                     + mix(uMidColor, uOuterColor, smoothstep(0.14, 0.68, r)) * (blastRays * 1.2 + corona * 0.7);
-
-            float alpha = clamp((nucleus * 0.78 + starburst * 0.88 + blastRays * 0.76 + corona * 0.42) * edgeFade * uOpacity, 0.0, 1.0);
-            gl_FragColor = vec4(col, alpha);
-          }
-        `,
-      })
-    );
-    const billboardPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(13.2, 13.2)), coreMat);
-    group.add(billboardPlane);
-
-    // Layer B: Two Orthogonal Tilted 3D Expanding Wispy Shockwave Shells
-    const shellGroup = new THREE.Group();
-    group.add(shellGroup);
-
-    const makeShockShell = (
-      tiltX: number,
-      tiltY: number,
-      tiltZ: number,
-      phaseOffset: number,
-      shellSize: number
-    ) => {
-      const uniforms = {
-        uTime: { value: 0 },
-        uOpacity: { value: 1 },
-        uPhase: { value: phaseOffset },
-        uShockColor: { value: cShock },
-        uOuterColor: { value: cOuter },
-      };
-      const mat = track(
-        new THREE.ShaderMaterial({
-          uniforms,
-          transparent: true,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-          side: THREE.DoubleSide,
-          vertexShader: `
-            varying vec2 vUv;
-            void main() {
-              vUv = uv;
-              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-          `,
-          fragmentShader: `
-            uniform float uTime;
-            uniform float uOpacity;
-            uniform float uPhase;
-            uniform vec3 uShockColor;
-            uniform vec3 uOuterColor;
-            varying vec2 vUv;
-            ${GLSL_FBM}
-            void main() {
-              if (uOpacity <= 0.005) discard;
-              vec2 p = (vUv - vec2(0.5)) * 2.0;
-              float r = length(p);
-              if (r > 1.0) discard;
-
-              float ang = atan(p.y, p.x);
-              float turb = fbm(p * 3.8 + vec2(cos(ang) * 1.4, sin(ang) * 1.4) + uPhase * 3.1);
-              float ridge = pow(clamp(1.0 - abs(turb * 2.0 - 1.0), 0.0, 1.0), 2.4);
-
-              float waveA = fract(uTime * 0.14 + uPhase);
-              float waveB = fract(uTime * 0.14 + uPhase + 0.5);
-              float rA = 0.16 + waveA * 0.72 + (turb - 0.5) * 0.12;
-              float rB = 0.16 + waveB * 0.72 + (turb - 0.5) * 0.12;
-
-              float ringA = exp(-pow((r - rA) * 14.0, 2.0)) * (1.0 - waveA * 0.65);
-              float ringB = exp(-pow((r - rB) * 13.0, 2.0)) * (1.0 - waveB * 0.65);
-
-              // Shredded wispy outer rim so it never reads as a solid hard circle
-              float angularClump = smoothstep(0.22, 0.85, fbm(vec2(cos(ang) * 2.5, sin(ang) * 2.5 + uTime * 0.06)));
-              float wisp = (ringA + ringB) * (0.45 + 0.78 * ridge) * (0.42 + 0.62 * angularClump);
-              float edgeFade = smoothstep(0.08, 0.24, r) * smoothstep(0.92, 0.54, r);
-
-              vec3 col = mix(uShockColor, uOuterColor, smoothstep(0.22, 0.82, r));
-              gl_FragColor = vec4(col * (0.76 + 0.48 * ridge), clamp(wisp * edgeFade * uOpacity, 0.0, 1.0));
-            }
-          `,
-        })
-      );
-      const mesh = new THREE.Mesh(track(new THREE.PlaneGeometry(shellSize, shellSize)), mat);
-      mesh.rotation.set(tiltX, tiltY, tiltZ);
-      shellGroup.add(mesh);
-      return uniforms;
-    };
-
-    const shellUniforms1 = makeShockShell(1.04, -0.42, 0.34, 0.0, 12.0);
-    const shellUniforms2 = makeShockShell(-0.76, 0.62, -0.38, 0.28, 11.2);
-
-    // Layer C: 3D Radiant Core Sphere & Volumetric Multi-Ray Starburst Spikes
-    const coreSphereMat = track(
-      new THREE.MeshBasicMaterial({
-        color: cCore,
-        transparent: true,
-        opacity: 0.68,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    const coreSphere = new THREE.Mesh(track(new THREE.SphereGeometry(0.22, 20, 20)), coreSphereMat);
-    group.add(coreSphere);
-
-    const rayCount = isMobile ? 22 : 44;
-    const rayGeo = track(new THREE.BufferGeometry());
-    const rayPos = new Float32Array(rayCount * 2 * 3);
-    const rayCol = new Float32Array(rayCount * 2 * 3);
-    for (let i = 0; i < rayCount; i++) {
-      let dx: number;
-      let dy: number;
-      let dz: number;
-      let len: number;
-      if (i < 6) {
-        // Long cardinal & diagonal 3D diffraction beams
-        const axis = i % 3;
-        const sign = i < 3 ? 1 : -1;
-        dx = axis === 0 ? sign : (Math.random() - 0.5) * 0.14;
-        dy = axis === 1 ? sign : (Math.random() - 0.5) * 0.14;
-        dz = axis === 2 ? sign : (Math.random() - 0.5) * 0.14;
-        const mag = Math.hypot(dx, dy, dz) || 1;
-        dx /= mag;
-        dy /= mag;
-        dz /= mag;
-        len = 3.6 + Math.random() * 1.7;
-      } else {
-        const theta = Math.random() * Math.PI * 2;
-        const phi = Math.acos(2 * Math.random() - 1);
-        dx = Math.sin(phi) * Math.cos(theta);
-        dy = Math.sin(phi) * Math.sin(theta);
-        dz = Math.cos(phi);
-        len = 1.6 + Math.pow(Math.random(), 0.7) * 2.8;
-      }
-
-      rayPos[i * 6] = dx * 0.12;
-      rayPos[i * 6 + 1] = dy * 0.12;
-      rayPos[i * 6 + 2] = dz * 0.12;
-      rayPos[i * 6 + 3] = dx * len;
-      rayPos[i * 6 + 4] = dy * len;
-      rayPos[i * 6 + 5] = dz * len;
-
-      rayCol[i * 6] = cCore.r;
-      rayCol[i * 6 + 1] = cCore.g;
-      rayCol[i * 6 + 2] = cCore.b;
-      rayCol[i * 6 + 3] = cOuter.r * 0.08;
-      rayCol[i * 6 + 4] = cOuter.g * 0.08;
-      rayCol[i * 6 + 5] = cOuter.b * 0.08;
-    }
-    rayGeo.setAttribute('position', new THREE.BufferAttribute(rayPos, 3));
-    rayGeo.setAttribute('color', new THREE.BufferAttribute(rayCol, 3));
-    const rayMat = track(
-      new THREE.LineBasicMaterial({
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.78,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    const rayLines = new THREE.LineSegments(rayGeo, rayMat);
-    group.add(rayLines);
-
-    // Layer D: Outward-Scattered 3D Stardust & Shrapnel Halo
-    const emberN = isMobile ? 130 : 280;
-    const eGeo = track(new THREE.BufferGeometry());
-    const ePos = new Float32Array(emberN * 3);
-    const eCol = new Float32Array(emberN * 3);
-    const eDirs = new Float32Array(emberN * 3);
-    const eRadii = new Float32Array(emberN);
-    const eSpeeds = new Float32Array(emberN);
-    const ePal = palette.particleHexes.map((hex) => new THREE.Color(hex));
-
-    for (let i = 0; i < emberN; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const zt = (Math.random() - 0.5) * 1.15;
-      const clampedZ = Math.max(-0.92, Math.min(0.92, zt));
-      const xyLen = Math.sqrt(1 - clampedZ * clampedZ);
-      const dx = Math.cos(a) * xyLen;
-      const dy = Math.sin(a) * xyLen;
-      const r = 0.45 + Math.pow(Math.random(), 0.75) * 7.2;
-      eDirs[i * 3] = dx;
-      eDirs[i * 3 + 1] = dy;
-      eDirs[i * 3 + 2] = clampedZ;
-      eRadii[i] = r;
-      eSpeeds[i] = 0.65 + Math.random() * 1.25;
-      ePos[i * 3] = dx * r;
-      ePos[i * 3 + 1] = dy * r;
-      ePos[i * 3 + 2] = clampedZ * r;
-      const c = ePal[i % ePal.length];
-      const bright = 0.6 + Math.random() * 0.4;
-      eCol[i * 3] = c.r * bright;
-      eCol[i * 3 + 1] = c.g * bright;
-      eCol[i * 3 + 2] = c.b * bright;
-    }
-    eGeo.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
-    eGeo.setAttribute('color', new THREE.BufferAttribute(eCol, 3));
-    const eMat = track(
-      new THREE.PointsMaterial({
-        size: 0.34,
-        map: starGlintTex,
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.92,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    group.add(new THREE.Points(eGeo, eMat));
-    spaceGroup.add(group);
-
-    return {
-      group,
-      billboardPlane,
-      shellGroup,
-      rayLines,
-      coreSphere,
-      coreSphereMat,
-      rayMat,
-      coreUniforms,
-      shellUniforms1,
-      shellUniforms2,
-      eGeo,
-      eMat,
-      eDirs,
-      eRadii,
-      eSpeeds,
-      emberN,
-      rotDir: palette.rotDir,
-    };
-  };
-
-  const heroSnLeft = createHeroSupernova(-11.4, -0.25, -16.5, 1.24, {
-    coreHex: '#fff5fb',
-    innerHex: '#ff4da6',
-    midHex: '#e11d74',
-    outerHex: '#9333ea',
-    shockHex: '#f472b6',
-    particleHexes: ['#fff5fb', '#f472b6', '#ec4899', '#d946ef', '#c084fc'],
-    rotDir: 1,
-  });
-
-  const heroSnRight = createHeroSupernova(11.4, -0.25, -16.5, 1.2, {
-    coreHex: '#fffbeb',
-    innerHex: '#fb923c',
-    midHex: '#ef4444',
-    outerHex: '#b91c1c',
-    shockHex: '#fbbf24',
-    particleHexes: ['#fffbeb', '#fde047', '#fb923c', '#f97316', '#ef4444'],
-    rotDir: -1,
-  });
-
-  // Bottom-Left: Golden-Amber Tilted 3D Spiral Galaxy
-  const heroGoldGalaxy = createHeroSpiralGalaxy({
-    x: -11.2,
-    y: -4.6,
-    z: -16,
-    radius: 4.8,
-    tiltX: 0.92,
-    tiltY: 0.32,
-    tiltZ: 0.35,
-    coreHex: '#fffbeb',
-    midHex: '#fbbf24',
-    outerHex: '#f59e0b',
-  });
-
-  // Right: Balanced Sapphire-Blue Nebula + Dark Planetary Silhouette Dot
-  const heroRightBlueUniforms = { uTime: { value: 0 }, uOpacity: { value: 0.62 } };
-  const heroRightBlueMat = track(
-    new THREE.ShaderMaterial({
-      uniforms: heroRightBlueUniforms,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        ${GLSL_FBM}
-        void main() {
-          if (uOpacity <= 0.005) discard;
-          vec2 p = (vUv - vec2(0.5)) * 2.0;
-          float r = length(p);
-          if (r > 1.0) discard;
-          float n1 = fbm(p * 2.1 + vec2(0.3, -0.4));
-          float n2 = fbm(p * 4.2 - vec2(0.5, 0.3));
-          float ridge = pow(clamp(1.0 - abs(n2 * 2.0 - 1.0), 0.0, 1.0), 2.6);
-          float cloud = smoothstep(0.34, 0.9, n1 * 0.65 + n2 * 0.35);
-          float edge = smoothstep(0.92, 0.35, r);
-          vec3 col = vec3(0.05, 0.22, 0.88) * cloud * 0.68 + vec3(0.14, 0.56, 0.96) * ridge * 0.5;
-          gl_FragColor = vec4(col, clamp((cloud * 0.52 + ridge * 0.42) * edge * uOpacity, 0.0, 1.0));
-        }
-      `,
-    })
-  );
-  const heroRightBlueNebula = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(12.5, 11.0)),
-    heroRightBlueMat
-  );
-  heroRightBlueNebula.position.set(12.2, 2.0, -19.0);
-  heroRightBlueNebula.rotation.z = -0.35;
-  spaceGroup.add(heroRightBlueNebula);
-
   const planetSilhouette = createShadedPlanet(0.34, '#050814', '#38bdf8');
   track(planetSilhouette.geometry);
   track(planetSilhouette.material as THREE.Material);
   planetSilhouette.position.set(8.6, 0.7, -13);
   spaceGroup.add(planetSilhouette);
-
-  // Bottom-Right: Blue-Violet Spiral Galaxy
-  const heroBlueGalaxy = createHeroSpiralGalaxy({
-    x: 11.2,
-    y: -4.7,
-    z: -16,
-    radius: 4.5,
-    tiltX: 0.85,
-    tiltY: -0.3,
-    tiltZ: -0.3,
-    coreHex: '#e0f2fe',
-    midHex: '#38bdf8',
-    outerHex: '#7c3aed',
-  });
 
   // Infinite leapfrogging starfield chunks attached to camera.position.z
   const starPalette = [
@@ -2133,22 +2361,76 @@ export function createWelcomeAndFlightScene(opts: {
       const backdropFade = 1 - THREE.MathUtils.smoothstep(p, 0.03, 0.14);
       const heroVisible = backdropFade > 0.005;
 
+      // Element 5: Diagonal Blue-Purple Milky Way Backdrop
+      milkyWayGroup.visible = heroVisible;
+      if (heroVisible) {
+        milkyWayBandUniforms.uTime.value = elapsed;
+        milkyWayBandUniforms.uOpacity.value = 0.42 * backdropFade;
+        mwStarUniforms.uTime.value = elapsed;
+        mwStarUniforms.uOpacity.value = 0.9 * backdropFade;
+      }
+
+      // Element 4: Flowing Purple-Magenta Nebula Ridge
+      nebulaRidgeGroup.visible = heroVisible;
+      if (heroVisible) {
+        for (let i = 0; i < ridgeLayers.length; i++) {
+          const layer = ridgeLayers[i];
+          layer.uniforms.uTime.value = elapsed;
+          layer.uniforms.uOpacity.value = layer.baseOpacity * backdropFade;
+        }
+        ridgeStarUniforms.uTime.value = elapsed;
+        ridgeStarUniforms.uOpacity.value = 0.92 * backdropFade;
+      }
+
+      // Elements 1 & 2: Differential Keplerian 3D Rotating Spiral Galaxies
+      heroGoldBlueGalaxy.group.visible = heroVisible;
+      heroPurpleGoldGalaxy.group.visible = heroVisible;
+      if (heroVisible) {
+        heroGoldBlueGalaxy.uniforms.uTime.value = elapsed;
+        heroGoldBlueGalaxy.uniforms.uOpacity.value = 0.94 * backdropFade;
+        heroGoldBlueGalaxy.dustUniforms.uTime.value = elapsed;
+        heroGoldBlueGalaxy.dustUniforms.uOpacity.value = 0.48 * backdropFade;
+
+        heroPurpleGoldGalaxy.uniforms.uTime.value = elapsed;
+        heroPurpleGoldGalaxy.uniforms.uOpacity.value = 0.92 * backdropFade;
+        heroPurpleGoldGalaxy.dustUniforms.uTime.value = elapsed;
+        heroPurpleGoldGalaxy.dustUniforms.uOpacity.value = 0.46 * backdropFade;
+      }
+
+      // Element 3: Swirling Purple Gargantua Black Hole + Inward Spiraling Particles
       heroBHGroup.visible = heroVisible;
-      heroBHNebula.visible = heroVisible;
       if (heroVisible) {
         heroBHSphereMat.opacity = backdropFade;
         heroBHUniforms.uTime.value = elapsed;
         heroBHUniforms.uOpacity.value = backdropFade;
         heroBHDiskUniforms.uTime.value = elapsed;
-        heroBHDiskUniforms.uOpacity.value = 0.88 * backdropFade;
-        heroBHNebulaMat.opacity = 0.32 * backdropFade;
+        heroBHDiskUniforms.uOpacity.value = 0.92 * backdropFade;
+        heroBHDustUniforms.uTime.value = elapsed;
+        heroBHDustUniforms.uOpacity.value = 0.72 * backdropFade;
         heroBHPlane.quaternion.copy(camera.quaternion);
+        bhOrbitMat.opacity = 0.86 * backdropFade;
+
+        const bhAttr = bhOrbitGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < bhOrbitCount; i++) {
+          const r = bhOrbitRadii[i];
+          const angSpeed = 1.65 / (r + 0.25);
+          bhOrbitAngles[i] += delta * angSpeed;
+          bhOrbitRadii[i] -= delta * 0.42;
+          if (bhOrbitRadii[i] < 1.24) {
+            bhOrbitRadii[i] = 4.65 + Math.random() * 0.25;
+            bhOrbitAngles[i] = Math.random() * Math.PI * 2;
+          }
+          const nr = bhOrbitRadii[i];
+          const na = bhOrbitAngles[i];
+          bhAttr.setXYZ(i, Math.cos(na) * nr, Math.sin(na) * nr, bhOrbitHeights[i]);
+        }
+        bhAttr.needsUpdate = true;
       }
 
       heroWHGroup.visible = heroVisible;
       if (heroVisible) {
         heroWHUniforms.uTime.value = elapsed;
-        heroWHUniforms.uOpacity.value = 0.78 * backdropFade;
+        heroWHUniforms.uOpacity.value = 0.72 * backdropFade;
         heroWHStreamMat.opacity = 0.72 * backdropFade;
         const whAttr = heroWHGeo.getAttribute('position') as THREE.BufferAttribute;
         for (let i = 0; i < heroWHStreamCount; i++) {
@@ -2159,48 +2441,6 @@ export function createWelcomeAndFlightScene(opts: {
         }
         whAttr.needsUpdate = true;
       }
-
-      [heroSnLeft, heroSnRight].forEach((sn, idx) => {
-        sn.group.visible = heroVisible;
-        if (!heroVisible) return;
-        const localT = elapsed + idx * 1.9;
-        sn.coreUniforms.uTime.value = localT;
-        sn.coreUniforms.uOpacity.value = 0.38 * backdropFade;
-        sn.shellUniforms1.uTime.value = localT;
-        sn.shellUniforms1.uOpacity.value = 0.32 * backdropFade;
-        sn.shellUniforms2.uTime.value = localT;
-        sn.shellUniforms2.uOpacity.value = 0.28 * backdropFade;
-        sn.coreSphereMat.opacity = 0.65 * backdropFade;
-        sn.coreSphere.scale.setScalar(1 + Math.sin(localT * 2.2) * 0.08);
-        sn.rayMat.opacity = 0.48 * backdropFade;
-        sn.rayLines.rotation.z += delta * 0.045 * sn.rotDir;
-        sn.rayLines.rotation.y += delta * 0.03 * sn.rotDir;
-        sn.shellGroup.rotation.z += delta * 0.055 * sn.rotDir;
-        sn.billboardPlane.quaternion.copy(camera.quaternion);
-        sn.eMat.opacity = 0.58 * backdropFade;
-        const attr = sn.eGeo.getAttribute('position') as THREE.BufferAttribute;
-        for (let i = 0; i < sn.emberN; i++) {
-          sn.eRadii[i] += delta * 1.1 * sn.eSpeeds[i];
-          if (sn.eRadii[i] > 6.2) sn.eRadii[i] = 0.45;
-          const r = sn.eRadii[i];
-          attr.setXYZ(i, sn.eDirs[i * 3] * r, sn.eDirs[i * 3 + 1] * r, sn.eDirs[i * 3 + 2] * r);
-        }
-        attr.needsUpdate = true;
-      });
-
-      heroGoldGalaxy.group.visible = heroVisible;
-      heroGoldGalaxy.ptsMat.opacity = 0.88 * backdropFade;
-      heroGoldGalaxy.glowMat.opacity = 0.34 * backdropFade;
-      heroGoldGalaxy.group.rotation.y += delta * 0.07;
-
-      heroRightBlueNebula.visible = heroVisible;
-      heroRightBlueUniforms.uTime.value = elapsed;
-      heroRightBlueUniforms.uOpacity.value = 0.32 * backdropFade;
-
-      heroBlueGalaxy.group.visible = heroVisible;
-      heroBlueGalaxy.ptsMat.opacity = 0.86 * backdropFade;
-      heroBlueGalaxy.glowMat.opacity = 0.32 * backdropFade;
-      heroBlueGalaxy.group.rotation.y -= delta * 0.07;
 
       planetSilhouette.visible = heroVisible;
       planetSilhouette.rotation.y += delta * 0.2;
