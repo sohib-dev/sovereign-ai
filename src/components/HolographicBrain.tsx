@@ -322,20 +322,21 @@ export default function HolographicBrain({
       return { group, ptsMat, glowMat };
     };
 
-    // 1. Top-Left Hero: Purple / Violet Black Hole
+    // 1. Top-Left Hero: Diagonally Tilted 3D Gargantua Purple Black Hole + Soft Nebula Underneath
     const heroBHGroup = new THREE.Group();
-    heroBHGroup.position.set(-11.2, 5.1, -16);
+    heroBHGroup.position.set(-10.8, 5.0, -16);
     spaceGroup.add(heroBHGroup);
 
     const heroBHSphereMat = track(
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 1 })
     );
     const heroBHSphere = new THREE.Mesh(
-      track(new THREE.SphereGeometry(1.1, 32, 32)),
+      track(new THREE.SphereGeometry(1.15, 48, 48)),
       heroBHSphereMat
     );
     heroBHGroup.add(heroBHSphere);
 
+    // Crisp lavender-white photon ring (no thick flat circle)
     const heroBHUniforms = { uTime: { value: 0 }, uOpacity: { value: 1 } };
     const heroBHMat = track(
       new THREE.ShaderMaterial({
@@ -361,26 +362,93 @@ export default function HolographicBrain({
             vec2 p = (vUv - vec2(0.5)) * 2.0;
             float r = length(p);
             if (r > 1.0) discard;
-            float photon = exp(-pow((r - 0.305) * 42.0, 2.0)) * 1.45;
-            float arch = exp(-pow((r - 0.39) * 10.0, 2.0)) * (0.4 + 0.6 * abs(p.y) / max(r, 0.001));
-            float diskMask = exp(-abs(p.y + 0.02 * sin(p.x * 4.0)) * 14.0) * smoothstep(0.95, 0.3, abs(p.x));
-            float swirl = 0.72 + 0.28 * fbm(vec2(p.x * 3.5 - uTime * 0.4, p.y * 5.0));
-            float cut = smoothstep(0.28, 0.3, r);
-            vec3 col = vec3(0.96, 0.88, 1.0) * (photon * cut + diskMask * swirl * 0.45)
-                     + vec3(0.76, 0.28, 0.94) * (arch * cut + diskMask * swirl * 0.85);
-            float alpha = clamp((photon * cut + arch * cut + diskMask * 0.85) * smoothstep(1.0, 0.62, r) * uOpacity, 0.0, 1.0);
-            gl_FragColor = vec4(col, alpha);
+            float photon = exp(-pow((r - 0.305) * 62.0, 2.0)) * 1.55;
+            float arch = exp(-pow((r - 0.37) * 14.0, 2.0)) * (0.3 + 0.7 * pow(abs(p.y) / max(r, 0.001), 1.4));
+            float cut = smoothstep(0.288, 0.304, r);
+            float outer = smoothstep(1.0, 0.55, r);
+            vec3 col = vec3(0.97, 0.91, 1.0) * photon + vec3(0.76, 0.28, 0.94) * arch * 0.85;
+            gl_FragColor = vec4(col * cut, clamp((photon + arch) * cut * outer * uOpacity, 0.0, 1.0));
           }
         `,
       })
     );
     const heroBHPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(7.6, 7.6)), heroBHMat);
-    heroBHPlane.rotation.z = -0.22;
     heroBHGroup.add(heroBHPlane);
 
-    // 2. Top-Right Hero: Radiant White Hole (Pearl-White & Ice-Cyan Singularity)
+    // Sweeping diagonally tilted 3D violet/magenta accretion disk
+    const heroBHDiskUniforms = { uTime: { value: 0 }, uOpacity: { value: 1 } };
+    const heroBHDiskMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: heroBHDiskUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec3 vPos;
+          void main() {
+            vPos = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec3 vPos;
+          ${GLSL_FBM}
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            float r = length(vPos.xy);
+            float normR = clamp((r - 1.32) / 3.08, 0.0, 1.0);
+            float ang = atan(vPos.y, vPos.x) + uTime * (0.95 - normR * 0.45) + 1.8 / (normR + 0.25);
+            vec2 nc = vec2(cos(ang), sin(ang)) * (2.2 + normR * 3.2);
+            float flow = smoothstep(0.2, 0.9, fbm(nc));
+            float rim = exp(-normR * 14.0) * 1.25;
+            float mask = smoothstep(0.0, 0.08, normR) * smoothstep(1.0, 0.26, normR);
+            vec3 col = mix(vec3(0.97, 0.92, 1.0), vec3(0.92, 0.28, 0.65), smoothstep(0.0, 0.4, normR));
+            col = mix(col, vec3(0.48, 0.14, 0.85), smoothstep(0.4, 1.0, normR));
+            gl_FragColor = vec4(col * (0.8 + 0.5 * flow), clamp((flow + rim) * mask * uOpacity, 0.0, 1.0));
+          }
+        `,
+      })
+    );
+    const heroBHDiskMesh = new THREE.Mesh(
+      track(new THREE.RingGeometry(1.32, 4.4, 96, 6)),
+      heroBHDiskMat
+    );
+    heroBHDiskMesh.rotation.set(1.18, -0.35, 0.25);
+    heroBHGroup.add(heroBHDiskMesh);
+
+    // Soft glowing purple-pink nebula cloud spreading underneath the top-left black hole
+    const heroBHNebulaTex = track(
+      createProceduralNebulaTexture(
+        'rgba(236, 72, 153, 0.55)',
+        'rgba(139, 92, 246, 0.34)',
+        'rgba(88, 28, 135, 0.08)',
+        256
+      )
+    );
+    const heroBHNebulaMat = track(
+      new THREE.MeshBasicMaterial({
+        map: heroBHNebulaTex,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      })
+    );
+    const heroBHNebula = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(16, 12)),
+      heroBHNebulaMat
+    );
+    heroBHNebula.position.set(-12.4, 2.2, -19);
+    heroBHNebula.rotation.z = 0.22;
+    spaceGroup.add(heroBHNebula);
+
+    // 2. Top-Right Hero: Delicate Soft-Edged Radiant White-Cyan Starlight Singularity (White Hole, ZERO ring borders)
     const heroWHGroup = new THREE.Group();
-    heroWHGroup.position.set(11.2, 5.1, -16);
+    heroWHGroup.position.set(10.8, 5.2, -16);
     spaceGroup.add(heroWHGroup);
 
     const heroWHUniforms = { uTime: { value: 0 }, uOpacity: { value: 1 } };
@@ -408,36 +476,31 @@ export default function HolographicBrain({
             float r = length(p);
             if (r > 1.0) discard;
 
-            // Blinding pearl-white & ice-cyan singularity core
-            float core = exp(-r * 7.2) * 1.65;
-            float innerHalo = exp(-r * 3.1) * 0.65;
+            float pulse = 0.92 + 0.08 * sin(uTime * 1.8);
+            float core = exp(-r * 8.5) * 1.65 * pulse;
+            float softGlow = exp(-r * 3.4) * 0.6;
 
-            // Outward-expelling concentric light rings
-            float ringPhase = fract(r * 3.2 - uTime * 0.55);
-            float rings = exp(-pow((ringPhase - 0.5) * 8.0, 2.0)) * smoothstep(0.14, 0.32, r) * smoothstep(0.95, 0.4, r) * 0.72;
-
-            // Soft divine lens flares (cross + diagonal diffraction rays)
-            float hFlare = exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 2.4);
-            float vFlare = exp(-abs(p.x) * 26.0) * exp(-abs(p.y) * 2.4);
+            // Delicate soft starlight diffraction flares (no harsh rings)
+            float hFlare = exp(-abs(p.y) * 30.0) * exp(-abs(p.x) * 2.8);
+            float vFlare = exp(-abs(p.x) * 30.0) * exp(-abs(p.y) * 2.8);
             vec2 dp = vec2(p.x + p.y, p.x - p.y) * 0.7071;
-            float dFlare = (exp(-abs(dp.y) * 34.0) * exp(-abs(dp.x) * 4.2) + exp(-abs(dp.x) * 34.0) * exp(-abs(dp.y) * 4.2)) * 0.55;
-            float flares = (hFlare + vFlare + dFlare) * 0.9;
+            float dFlare = (exp(-abs(dp.y) * 38.0) * exp(-abs(dp.x) * 5.0) + exp(-abs(dp.x) * 38.0) * exp(-abs(dp.y) * 5.0)) * 0.45;
+            float flares = (hFlare + vFlare + dFlare) * 0.85;
 
-            float edgeFade = smoothstep(1.0, 0.52, r);
+            float edgeFade = smoothstep(1.0, 0.42, r);
             vec3 pearlWhite = vec3(0.98, 0.99, 1.0);
             vec3 iceCyan = vec3(0.45, 0.94, 1.0);
-            vec3 col = pearlWhite * (core + flares * 0.85) + iceCyan * (innerHalo + rings + flares * 0.35);
+            vec3 col = pearlWhite * (core + flares * 0.85) + iceCyan * (softGlow + flares * 0.3);
 
-            float alpha = clamp((core + innerHalo + rings + flares) * edgeFade * uOpacity, 0.0, 1.0);
-            gl_FragColor = vec4(col, alpha);
+            gl_FragColor = vec4(col, clamp((core + softGlow + flares) * edgeFade * uOpacity, 0.0, 1.0));
           }
         `,
       })
     );
-    const heroWHPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(8.2, 8.2)), heroWHMat);
+    const heroWHPlane = new THREE.Mesh(track(new THREE.PlaneGeometry(7.8, 7.8)), heroWHMat);
     heroWHGroup.add(heroWHPlane);
 
-    const heroWHStreamCount = 180;
+    const heroWHStreamCount = 140;
     const heroWHGeo = track(new THREE.BufferGeometry());
     const heroWHPos = new Float32Array(heroWHStreamCount * 3);
     const heroWHCol = new Float32Array(heroWHStreamCount * 3);
@@ -451,7 +514,7 @@ export default function HolographicBrain({
       const dx = Math.cos(a) * len;
       const dy = Math.sin(a) * len;
       const dz = zTilt;
-      const r = 0.2 + Math.random() * 4.2;
+      const r = 0.2 + Math.random() * 3.8;
       heroWHDirs[i * 3] = dx;
       heroWHDirs[i * 3 + 1] = dy;
       heroWHDirs[i * 3 + 2] = dz;
@@ -468,11 +531,11 @@ export default function HolographicBrain({
     heroWHGeo.setAttribute('color', new THREE.BufferAttribute(heroWHCol, 3));
     const heroWHStreamMat = track(
       new THREE.PointsMaterial({
-        size: 0.16,
+        size: 0.14,
         map: softDotTex,
         vertexColors: true,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.85,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
@@ -480,41 +543,89 @@ export default function HolographicBrain({
     const heroWHStreamPts = new THREE.Points(heroWHGeo, heroWHStreamMat);
     heroWHGroup.add(heroWHStreamPts);
 
-    // 3. Bottom-Left Hero: Warm Golden Spiral Galaxy
+    // 3. Bottom-Left Hero: Diagonally Tilted Densely Glowing Golden Spiral Galaxy
     const heroGoldGalaxy = createHeroSpiralGalaxy({
-      x: -11.4,
-      y: -4.8,
+      x: -11.2,
+      y: -4.6,
+      z: -16,
+      radius: 4.8,
+      tiltX: 0.92,
+      tiltY: 0.32,
+      tiltZ: 0.35,
+      coreHex: '#fffbeb',
+      midHex: '#fbbf24',
+      outerHex: '#f59e0b',
+    });
+
+    // 4. Mid-to-Upper Right Sweeping Blue Nebula + Dark Planetary Silhouette Dot
+    const heroRightBlueUniforms = { uTime: { value: 0 }, uOpacity: { value: 0.82 } };
+    const heroRightBlueMat = track(
+      new THREE.ShaderMaterial({
+        uniforms: heroRightBlueUniforms,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          ${GLSL_FBM}
+          void main() {
+            if (uOpacity <= 0.005) discard;
+            vec2 p = (vUv - vec2(0.5)) * 2.0;
+            float r = length(p);
+            if (r > 1.0) discard;
+            float n1 = fbm(p * 2.1 + vec2(0.3, -0.4));
+            float n2 = fbm(p * 4.2 - vec2(0.5, 0.3));
+            float ridge = pow(clamp(1.0 - abs(n2 * 2.0 - 1.0), 0.0, 1.0), 2.2);
+            float cloud = smoothstep(0.28, 0.88, n1 * 0.65 + n2 * 0.35);
+            float edge = smoothstep(1.0, 0.45, r);
+            vec3 sapphire = vec3(0.09, 0.32, 0.92);
+            vec3 electricCyan = vec3(0.24, 0.78, 1.0);
+            vec3 col = sapphire * cloud * 0.85 + electricCyan * ridge * 0.9;
+            gl_FragColor = vec4(col, clamp((cloud * 0.72 + ridge * 0.65) * edge * uOpacity, 0.0, 1.0));
+          }
+        `,
+      })
+    );
+    const heroRightBlueNebula = new THREE.Mesh(
+      track(new THREE.PlaneGeometry(18, 16)),
+      heroRightBlueMat
+    );
+    heroRightBlueNebula.position.set(11.8, 1.4, -18);
+    heroRightBlueNebula.rotation.z = -0.35;
+    spaceGroup.add(heroRightBlueNebula);
+
+    // Small dark planetary silhouette dot embedded in the right-side blue glow
+    const planetSilhouette = createShadedPlanet(0.34, '#050814', '#38bdf8');
+    track(planetSilhouette.geometry);
+    track(planetSilhouette.material as THREE.Material);
+    planetSilhouette.position.set(8.6, 0.7, -13);
+    spaceGroup.add(planetSilhouette);
+
+    // 5. Bottom-Right Hero: Blue-Violet Spiral Galaxy
+    const heroBlueGalaxy = createHeroSpiralGalaxy({
+      x: 11.2,
+      y: -4.7,
       z: -16,
       radius: 4.5,
       tiltX: 0.85,
-      tiltY: 0.25,
-      tiltZ: 0.28,
-      coreHex: '#fffbeb',
-      midHex: '#fbbf24',
-      outerHex: '#f97316',
-    });
-
-    // 4. Bottom-Right Hero: Blue-Violet Spiral Galaxy
-    const heroBlueGalaxy = createHeroSpiralGalaxy({
-      x: 11.4,
-      y: -4.8,
-      z: -16,
-      radius: 4.5,
-      tiltX: 0.82,
-      tiltY: -0.28,
-      tiltZ: -0.28,
+      tiltY: -0.3,
+      tiltZ: -0.3,
       coreHex: '#e0f2fe',
       midHex: '#38bdf8',
       outerHex: '#7c3aed',
     });
 
-    const planetBlue = createShadedPlanet(0.42, '#475569', '#7dd3fc');
-    track(planetBlue.geometry);
-    track(planetBlue.material as THREE.Material);
-    planetBlue.position.set(9.2, 0.2, -13);
-    spaceGroup.add(planetBlue);
-
-    const planetAmber = createShadedPlanet(0.26, '#b45309', '#fde68a');
+    const planetAmber = createShadedPlanet(0.24, '#b45309', '#fde68a');
     track(planetAmber.geometry);
     track(planetAmber.material as THREE.Material);
     planetAmber.position.set(-8.8, 0.3, -14);
@@ -1831,7 +1942,7 @@ export default function HolographicBrain({
     // 2. FOREGROUND 3D HOLOGRAPHIC ORB (0% INITIAL PLASMA CORE & GYRO RINGS)
     // =========================================================================
     const orbGroup = new THREE.Group();
-    orbGroup.position.set(0, 0.55, 0);
+    orbGroup.position.set(0, 0.72, 0);
     scene.add(orbGroup);
 
     const energyCoreUniforms = {
@@ -2368,21 +2479,26 @@ export default function HolographicBrain({
         const heroVisible = backdropFade > 0.005;
 
         heroBHGroup.visible = heroVisible;
+        heroBHNebula.visible = heroVisible;
         if (heroVisible) {
           heroBHSphereMat.opacity = backdropFade;
           heroBHUniforms.uTime.value = elapsed;
           heroBHUniforms.uOpacity.value = backdropFade;
+          heroBHDiskUniforms.uTime.value = elapsed;
+          heroBHDiskUniforms.uOpacity.value = 0.94 * backdropFade;
+          heroBHNebulaMat.opacity = 0.72 * backdropFade;
+          heroBHPlane.quaternion.copy(camera.quaternion);
         }
 
         heroWHGroup.visible = heroVisible;
         if (heroVisible) {
           heroWHUniforms.uTime.value = elapsed;
           heroWHUniforms.uOpacity.value = backdropFade;
-          heroWHStreamMat.opacity = 0.9 * backdropFade;
+          heroWHStreamMat.opacity = 0.85 * backdropFade;
           const whAttr = heroWHGeo.getAttribute('position') as THREE.BufferAttribute;
           for (let i = 0; i < heroWHStreamCount; i++) {
-            heroWHRadii[i] += delta * 2.4;
-            if (heroWHRadii[i] > 4.4) heroWHRadii[i] = 0.2;
+            heroWHRadii[i] += delta * 2.2;
+            if (heroWHRadii[i] > 4.0) heroWHRadii[i] = 0.2;
             const r = heroWHRadii[i];
             whAttr.setXYZ(
               i,
@@ -2395,19 +2511,23 @@ export default function HolographicBrain({
         }
 
         heroGoldGalaxy.group.visible = heroVisible;
-        heroGoldGalaxy.ptsMat.opacity = 0.9 * backdropFade;
-        heroGoldGalaxy.glowMat.opacity = 0.62 * backdropFade;
+        heroGoldGalaxy.ptsMat.opacity = 0.92 * backdropFade;
+        heroGoldGalaxy.glowMat.opacity = 0.65 * backdropFade;
         heroGoldGalaxy.group.rotation.y += delta * 0.07;
+
+        heroRightBlueNebula.visible = heroVisible;
+        heroRightBlueUniforms.uTime.value = elapsed;
+        heroRightBlueUniforms.uOpacity.value = 0.82 * backdropFade;
 
         heroBlueGalaxy.group.visible = heroVisible;
         heroBlueGalaxy.ptsMat.opacity = 0.9 * backdropFade;
         heroBlueGalaxy.glowMat.opacity = 0.62 * backdropFade;
         heroBlueGalaxy.group.rotation.y -= delta * 0.07;
 
-        planetBlue.visible = heroVisible;
+        planetSilhouette.visible = heroVisible;
         planetAmber.visible = heroVisible;
-        planetBlue.rotation.y += delta * 0.22;
-        planetAmber.rotation.y -= delta * 0.28;
+        planetSilhouette.rotation.y += delta * 0.2;
+        planetAmber.rotation.y -= delta * 0.26;
 
         // Upgrade 2: Divine, Celestial Glowing 3D Spiral Galaxy (z = -17.5)
         const galReveal =
