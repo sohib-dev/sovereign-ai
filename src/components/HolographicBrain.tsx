@@ -1,537 +1,538 @@
-"use client";
+'use client';
 
-import React, { useEffect, useRef } from "react";
-import * as THREE from "three";
-import { useAppStore } from "@/lib/store";
+import React, { useEffect, useRef } from 'react';
+import * as THREE from 'three';
 
 interface HolographicBrainProps {
   isDarkMode?: boolean;
-  size?: number;
-  className?: string;
 }
 
-export default function HolographicBrain({
-  isDarkMode,
-  className = "",
-}: HolographicBrainProps) {
-  const { themeMode } = useAppStore();
-  const isDark = typeof isDarkMode === "boolean" ? isDarkMode : themeMode === "dark";
-  const containerRef = useRef<HTMLDivElement>(null);
-  const pointerRef = useRef({ targetRx: 0.14, targetRy: 0, hovering: false });
+function createRadialTexture(stops: [number, string][], size = 256): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  stops.forEach(([offset, color]) => grad.addColorStop(offset, color));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createSpiralGalaxyTexture(
+  coreColor: string,
+  armColor1: string,
+  armColor2: string,
+  size = 512
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const cx = size / 2;
+  const cy = size / 2;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Soft outer nebula halo
+  const halo = ctx.createRadialGradient(cx, cy, 4, cx, cy, size * 0.48);
+  halo.addColorStop(0, coreColor);
+  halo.addColorStop(0.22, armColor1);
+  halo.addColorStop(0.55, armColor2);
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(0, 0, size, size);
+
+  // Spiral arms stars & dust
+  const arms = 3;
+  const totalDots = 2400;
+  for (let i = 0; i < totalDots; i++) {
+    const progress = Math.random();
+    const armIndex = i % arms;
+    const angle = progress * Math.PI * 3.4 + (armIndex * Math.PI * 2) / arms;
+    const radius = progress * (size * 0.44);
+    const spread = (1 - progress * 0.4) * 26 * (Math.random() - 0.5);
+
+    const x = cx + Math.cos(angle) * radius + spread;
+    const y = cy + Math.sin(angle) * radius * 0.72 + spread;
+
+    const dotSize = Math.random() * 2.1 + 0.4;
+    ctx.beginPath();
+    ctx.arc(x, y, dotSize, 0, Math.PI * 2);
+    if (progress < 0.25) {
+      ctx.fillStyle = 'rgba(255, 250, 225, 0.85)';
+    } else if (Math.random() > 0.45) {
+      ctx.fillStyle = armColor1;
+    } else {
+      ctx.fillStyle = armColor2;
+    }
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export default function HolographicBrain({ isDarkMode = true }: HolographicBrainProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const darkModeRef = useRef<boolean>(isDarkMode);
 
   useEffect(() => {
-    const container = containerRef.current;
+    darkModeRef.current = isDarkMode;
+  }, [isDarkMode]);
+
+  useEffect(() => {
+    const container = mountRef.current;
     if (!container) return;
 
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
 
+    // Scene & Camera
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
-    camera.position.z = width < 640 ? 6.2 : 5.0;
+    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 120);
+    camera.position.set(0, 0.2, 6.2);
 
-    const renderer = new THREE.WebGLRenderer({
-      alpha: true,
-      antialias: true,
-      powerPreference: "high-performance",
-    });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
-    renderer.setClearColor(0x000000, 0);
-    container.innerHTML = "";
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
     container.appendChild(renderer.domElement);
 
-    const rootGroup = new THREE.Group();
-    rootGroup.position.y = width < 640 ? 0.35 : 0.25;
-    scene.add(rootGroup);
+    // Lights
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
+    scene.add(ambientLight);
 
-    const brainGroup = new THREE.Group();
-    rootGroup.add(brainGroup);
+    const corePointLight = new THREE.PointLight(0xf59e0b, 3.2, 18);
+    corePointLight.position.set(0, 0, 0);
+    scene.add(corePointLight);
 
-    const blending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
-    // Dual-Tone Palette: Light Mode = Crimson Rose & Emerald Teal; Dark Mode = Electric Cyan & Amber Gold (Zero Red in Dark Mode)
-    const primaryHex = isDark ? "#22d3ee" : "#e11d48";
-    const secondaryHex = isDark ? "#f59e0b" : "#059669";
-    const tertiaryHex = isDark ? "#fbbf24" : "#fb7185";
-    const wireHex = isDark ? "#22d3ee" : "#10b981";
+    const rimLight1 = new THREE.DirectionalLight(0x22d3ee, 1.8);
+    rimLight1.position.set(5, 4, 6);
+    scene.add(rimLight1);
 
-    // Helper: Create radial-gradient canvas texture for ultra-radiant glowing sprites & particles
-    const createGlowingDotTexture = (innerColor = "#ffffff", outerColor = "#ff1744") => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 256;
-      canvas.height = 256;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        const grad = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-        grad.addColorStop(0, innerColor);
-        grad.addColorStop(0.2, outerColor);
-        grad.addColorStop(0.6, outerColor);
-        grad.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 256, 256);
-      }
-      const texture = new THREE.CanvasTexture(canvas);
-      texture.needsUpdate = true;
-      return texture;
-    };
+    const rimLight2 = new THREE.DirectionalLight(0xf59e0b, 1.4);
+    rimLight2.position.set(-5, -3, 4);
+    scene.add(rimLight2);
 
-    const dotTexture = createGlowingDotTexture("#ffffff", isDark ? "#22d3ee" : "#e11d48");
-    const coreGlowTexture = createGlowingDotTexture("#ffffff", isDark ? "#f59e0b" : "#e11d48");
+    // =========================================================
+    // 1. PERIPHERAL DEEP-SPACE UNIVERSE (DARK MODE ONLY, NO TOUCH)
+    // =========================================================
+    const spaceGroup = new THREE.Group();
+    spaceGroup.position.z = -16;
+    scene.add(spaceGroup);
 
-    const primaryColor = new THREE.Color(primaryHex);
-    const secondaryColor = new THREE.Color(secondaryHex);
-    const tertiaryColor = new THREE.Color(tertiaryHex);
+    // Distant Starfield across edges & background
+    const starCount = 2600;
+    const starGeo = new THREE.BufferGeometry();
+    const starPos = new Float32Array(starCount * 3);
+    const starCol = new Float32Array(starCount * 3);
+    const cWhite = new THREE.Color('#f8fafc');
+    const cBlue = new THREE.Color('#7dd3fc');
+    const cGold = new THREE.Color('#fde68a');
+    const cPink = new THREE.Color('#f472b6');
 
-    const disposables: Array<{ dispose: () => void }> = [];
+    for (let i = 0; i < starCount; i++) {
+      starPos[i * 3] = (Math.random() - 0.5) * 44;
+      starPos[i * 3 + 1] = (Math.random() - 0.5) * 26;
+      starPos[i * 3 + 2] = (Math.random() - 0.5) * 14 - 4;
 
-    // ─── 1. Spherical Holographic Core & Fibonacci Particle Shell ───────────
-    const particleCount = 1800;
-    const sphereRadius = 1.55;
-    const positions = new Float32Array(particleCount * 3);
-    const colors = new Float32Array(particleCount * 3);
-    const hubPoints: THREE.Vector3[] = [];
-
-    const phiOffset = Math.PI * (3.0 - Math.sqrt(5.0)); // Golden ratio
-
-    for (let i = 0; i < particleCount; i++) {
-      const y = 1 - (i / (particleCount - 1)) * 2;
-      const radiusAtY = Math.sqrt(1 - y * y);
-      const theta = phiOffset * i;
-
-      const x = Math.cos(theta) * radiusAtY * sphereRadius;
-      const z = Math.sin(theta) * radiusAtY * sphereRadius;
-      const py = y * sphereRadius;
-
-      positions[i * 3] = x;
-      positions[i * 3 + 1] = py;
-      positions[i * 3 + 2] = z;
-
-      const vPos = new THREE.Vector3(x, py, z);
-      if (i % 18 === 0) {
-        hubPoints.push(vPos);
-      }
-
-      const mixFactor = (y + 1) * 0.5;
-      const c = primaryColor.clone().lerp(secondaryColor, (Math.sin(i * 0.2) + 1) * 0.5);
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
+      const pick = Math.random();
+      const chosen = pick < 0.55 ? cWhite : pick < 0.75 ? cBlue : pick < 0.9 ? cGold : cPink;
+      starCol[i * 3] = chosen.r;
+      starCol[i * 3 + 1] = chosen.g;
+      starCol[i * 3 + 2] = chosen.b;
     }
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    starGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
 
-    const particleGeom = new THREE.BufferGeometry();
-    particleGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    particleGeom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    const starTex = createRadialTexture([
+      [0, 'rgba(255,255,255,1)'],
+      [0.4, 'rgba(255,255,255,0.6)'],
+      [1, 'rgba(255,255,255,0)'],
+    ], 64);
 
-    const particleMat = new THREE.PointsMaterial({
-      size: isDark ? 0.075 : 0.085,
-      map: dotTexture,
+    const starMat = new THREE.PointsMaterial({
+      size: 0.14,
+      map: starTex,
       vertexColors: true,
       transparent: true,
-      opacity: 1.0,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.9,
       depthWrite: false,
     });
+    const starField = new THREE.Points(starGeo, starMat);
+    spaceGroup.add(starField);
 
-    const brainPoints = new THREE.Points(particleGeom, particleMat);
-    brainGroup.add(brainPoints);
-    disposables.push(particleGeom, particleMat);
+    // Top-Left: Gargantua-Style Black Hole
+    const blackHoleGroup = new THREE.Group();
+    blackHoleGroup.position.set(-10.2, 5.2, -3);
+    blackHoleGroup.rotation.set(0.35, 0.25, -0.32);
+    spaceGroup.add(blackHoleGroup);
 
-    // ─── 1b. Inner Rotating Wireframe Geodesic Sphere & Glowing Core ────────
-    const innerGeo = new THREE.IcosahedronGeometry(1.05, 3);
-    const innerMat = new THREE.MeshBasicMaterial({
-      color: wireHex,
-      wireframe: true,
-      transparent: true,
-      opacity: isDark ? 0.22 : 0.18,
-      blending,
-    });
-    const innerSphere = new THREE.Mesh(innerGeo, innerMat);
-    brainGroup.add(innerSphere);
-    disposables.push(innerGeo, innerMat);
+    const bhCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.82, 32, 32),
+      new THREE.MeshBasicMaterial({ color: 0x000000 })
+    );
+    blackHoleGroup.add(bhCore);
 
-    // ─── 3D Volumetric Lighting & Crystal Core ───────────────────────────
-    const coreGroup = new THREE.Group();
-    brainGroup.add(coreGroup);
+    const bhHaloTex = createRadialTexture([
+      [0.32, 'rgba(0,0,0,1)'],
+      [0.42, 'rgba(254,243,199,0.95)'],
+      [0.55, 'rgba(196,181,253,0.45)'],
+      [1, 'rgba(0,0,0,0)'],
+    ]);
+    const bhHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: bhHaloTex, transparent: true, depthWrite: false })
+    );
+    bhHalo.scale.set(4.2, 4.2, 1);
+    blackHoleGroup.add(bhHalo);
 
-    // Inner dynamic PointLight for real 3D illumination
-    const corePointLight = new THREE.PointLight(isDark ? 0xf59e0b : 0xe11d48, 1.6, 5.0);
-    coreGroup.add(corePointLight);
-
-    // Glowing Faceted 3D Crystal Core (MeshPhysicalMaterial with softer emissive intensity)
-    const crystalGeo = new THREE.IcosahedronGeometry(0.50, 1);
-    const crystalMat = new THREE.MeshPhysicalMaterial({
-      color: isDark ? 0xfbbf24 : 0xf43f5e,
-      emissive: isDark ? 0xf59e0b : 0xe11d48,
-      emissiveIntensity: 1.1,
-      roughness: 0.1,
-      metalness: 0.2,
-      transmission: 0.7,
-      thickness: 1.2,
-      transparent: true,
-      opacity: 0.75,
-      blending: THREE.AdditiveBlending,
-    });
-    const crystalMesh = new THREE.Mesh(crystalGeo, crystalMat);
-    coreGroup.add(crystalMesh);
-    disposables.push(crystalGeo, crystalMat);
-
-    // Subtle, ultra-soft radial gradient aura (zero hard rings, outer edges fade to alpha = 0)
-    const auraMat1 = new THREE.SpriteMaterial({
-      map: coreGlowTexture,
-      color: isDark ? 0xf59e0b : 0xe11d48,
-      transparent: true,
-      opacity: 0.32,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const auraMat2 = new THREE.SpriteMaterial({
-      map: coreGlowTexture,
-      color: isDark ? 0x22d3ee : 0x059669,
-      transparent: true,
-      opacity: 0.22,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    disposables.push(auraMat1, auraMat2);
-
-    const coreSprite1 = new THREE.Sprite(auraMat1);
-    coreSprite1.scale.set(2.25, 2.25, 1);
-    coreGroup.add(coreSprite1);
-
-    const coreSprite2 = new THREE.Sprite(auraMat2);
-    coreSprite2.scale.set(3.5, 3.5, 1);
-    coreGroup.add(coreSprite2);
-
-    // ─── 2. Glowing Synaptic Constellation Lines ────────────────────────────
-    const lineVertices: number[] = [];
-    const lineColors: number[] = [];
-    for (let i = 0; i < hubPoints.length; i++) {
-      for (let j = i + 1; j < hubPoints.length; j++) {
-        const dist = hubPoints[i].distanceTo(hubPoints[j]);
-        if (dist < 0.65) {
-          lineVertices.push(
-            hubPoints[i].x,
-            hubPoints[i].y,
-            hubPoints[i].z,
-            hubPoints[j].x,
-            hubPoints[j].y,
-            hubPoints[j].z
-          );
-          const c = (i + j) % 2 === 0 ? primaryColor : secondaryColor;
-          lineColors.push(c.r, c.g, c.b, c.r, c.g, c.b);
-        }
-      }
-    }
-
-    const lineGeom = new THREE.BufferGeometry();
-    lineGeom.setAttribute("position", new THREE.Float32BufferAttribute(lineVertices, 3));
-    lineGeom.setAttribute("color", new THREE.Float32BufferAttribute(lineColors, 3));
-
-    const lineMat = new THREE.LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: isDark ? 0.88 : 0.82,
-      blending: THREE.AdditiveBlending,
-    });
-    brainGroup.add(new THREE.LineSegments(lineGeom, lineMat));
-    disposables.push(lineGeom, lineMat);
-
-    // ─── 2b. Animated Electrical Light Pulses along Neural Fibers ────────────
-    const pulseCount = 18;
-    const pulseGeo = new THREE.SphereGeometry(0.06, 16, 16);
-    const pulseMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 1.0,
-      blending: THREE.AdditiveBlending,
-    });
-    disposables.push(pulseGeo, pulseMat);
-
-    // Glowing sprite flare for pulse particles
-    const pulseSpriteMat = new THREE.SpriteMaterial({
-      map: coreGlowTexture,
-      color: isDark ? 0x22d3ee : 0xe11d48,
-      transparent: true,
-      opacity: 0.8,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    disposables.push(pulseSpriteMat);
-
-    const pulseParticles: Array<{ mesh: THREE.Mesh; path: THREE.Vector3[]; progress: number; speed: number }> = [];
-    if (hubPoints.length > 6) {
-      for (let p = 0; p < pulseCount; p++) {
-        const startHub = hubPoints[Math.floor(Math.random() * hubPoints.length)];
-        const endHub = hubPoints[Math.floor(Math.random() * hubPoints.length)];
-        if (startHub.distanceTo(endHub) > 0.1 && startHub.distanceTo(endHub) < 0.8) {
-          const mesh = new THREE.Mesh(pulseGeo, pulseMat.clone());
-          brainGroup.add(mesh);
-          disposables.push(mesh.material as THREE.Material);
-          const flare = new THREE.Sprite(pulseSpriteMat);
-          flare.scale.set(0.35, 0.35, 1);
-          mesh.add(flare);
-
-          pulseParticles.push({
-            mesh,
-            path: [startHub, endHub],
-            progress: Math.random(),
-            speed: 0.8 + Math.random() * 1.4,
-          });
-        }
-      }
-    }
-
-    // ─── 2c. 3D Floating Ambient Bokeh Dust Particles & Radar Grid ──────────
-    const dustCount = 200;
-    const dustPos = new Float32Array(dustCount * 3);
-    for (let d = 0; d < dustCount; d++) {
-      dustPos[d * 3] = (Math.random() - 0.5) * 8.0;
-      dustPos[d * 3 + 1] = (Math.random() - 0.5) * 8.0;
-      dustPos[d * 3 + 2] = (Math.random() - 0.5) * 6.0;
-    }
-    const dustGeom = new THREE.BufferGeometry();
-    dustGeom.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
-    const dustMat = new THREE.PointsMaterial({
-      size: 0.035,
-      color: isDark ? 0x22d3ee : 0xfb7185,
-      transparent: true,
-      opacity: isDark ? 0.6 : 0.5,
-      blending,
-    });
-    const dustField = new THREE.Points(dustGeom, dustMat);
-    rootGroup.add(dustField);
-    disposables.push(dustGeom, dustMat);
-
-    // Holographic Perspective Radar Grid below brain
-    const gridHelper = new THREE.GridHelper(6, 16, isDark ? 0x22d3ee : 0xe11d48, isDark ? 0x1e293b : 0xfbcfe8);
-    gridHelper.position.y = -1.6;
-    gridHelper.material.transparent = true;
-    gridHelper.material.opacity = isDark ? 0.35 : 0.28;
-    rootGroup.add(gridHelper);
-    disposables.push(gridHelper.geometry, gridHelper.material as THREE.Material);
-
-    // ─── 3. Dense Sci-Fi Holographic Telemetry Rings (J.A.R.V.I.S. / Ultron) ──
-    const hudGroup = new THREE.Group();
-    rootGroup.add(hudGroup);
-
-    // Helper: Segmented glowing energy arc
-    const createArcRing = (
-      radius: number,
-      tube: number,
-      arcCount: number,
-      arcSpan: number,
-      colorHex: string,
-      opacity: number,
-      tiltX: number,
-      tiltY: number
-    ) => {
-      const grp = new THREE.Group();
-      grp.rotation.x = tiltX;
-      grp.rotation.y = tiltY;
-      for (let a = 0; a < arcCount; a++) {
-        const geom = new THREE.TorusGeometry(radius, tube, 6, 36, arcSpan);
-        const mat = new THREE.MeshBasicMaterial({
-          color: colorHex,
-          transparent: true,
-          opacity,
-          blending,
-        });
-        const mesh = new THREE.Mesh(geom, mat);
-        mesh.rotation.z = (a / arcCount) * Math.PI * 2;
-        grp.add(mesh);
-        disposables.push(geom, mat);
-      }
-      hudGroup.add(grp);
-      return grp;
-    };
-
-    // Helper: Fine degree tick marks ring
-    const createTickRing = (
-      innerR: number,
-      outerR: number,
-      tickCount: number,
-      colorHex: string,
-      opacity: number,
-      tiltX: number,
-      tiltZ: number
-    ) => {
-      const verts: number[] = [];
-      for (let i = 0; i < tickCount; i++) {
-        const ang = (i / tickCount) * Math.PI * 2;
-        const lenBoost = i % 5 === 0 ? 0.08 : 0;
-        verts.push(
-          Math.cos(ang) * innerR,
-          Math.sin(ang) * innerR,
-          0,
-          Math.cos(ang) * (outerR + lenBoost),
-          Math.sin(ang) * (outerR + lenBoost),
-          0
-        );
-      }
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
-      const mat = new THREE.LineBasicMaterial({
-        color: colorHex,
+    const accretionDisk = new THREE.Mesh(
+      new THREE.RingGeometry(0.95, 2.55, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde68a,
+        side: THREE.DoubleSide,
         transparent: true,
-        opacity,
-        blending,
-      });
-      const ticks = new THREE.LineSegments(geom, mat);
-      ticks.rotation.x = tiltX;
-      ticks.rotation.z = tiltZ;
-      hudGroup.add(ticks);
-      disposables.push(geom, mat);
-      return ticks;
-    };
+        opacity: 0.65,
+      })
+    );
+    accretionDisk.rotation.x = Math.PI * 0.44;
+    blackHoleGroup.add(accretionDisk);
 
-    // Helper: Dashed geometric track + orbiting data nodes
-    const createDashedOrbit = (
-      radius: number,
-      segments: number,
-      nodeCount: number,
-      colorHex: string,
-      tiltX: number,
-      tiltY: number
-    ) => {
-      const grp = new THREE.Group();
-      grp.rotation.x = tiltX;
-      grp.rotation.y = tiltY;
+    // Left & Bottom-Left: Pink/Violet Nebula + Spiral Galaxy
+    const pinkNebulaTex = createRadialTexture([
+      [0, 'rgba(236,72,153,0.38)'],
+      [0.45, 'rgba(124,58,237,0.22)'],
+      [1, 'rgba(0,0,0,0)'],
+    ]);
+    const leftNebula = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: pinkNebulaTex, transparent: true, depthWrite: false })
+    );
+    leftNebula.position.set(-11.5, -2.5, -6);
+    leftNebula.scale.set(13, 13, 1);
+    spaceGroup.add(leftNebula);
 
-      const pts: number[] = [];
-      for (let i = 0; i < segments; i++) {
-        if (i % 2 === 0) {
-          const a1 = (i / segments) * Math.PI * 2;
-          const a2 = ((i + 0.65) / segments) * Math.PI * 2;
-          pts.push(
-            Math.cos(a1) * radius,
-            Math.sin(a1) * radius,
-            0,
-            Math.cos(a2) * radius,
-            Math.sin(a2) * radius,
-            0
-          );
-        }
-      }
-      const dashGeom = new THREE.BufferGeometry();
-      dashGeom.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-      const dashMat = new THREE.LineBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: isDark ? 0.45 : 0.4,
-        blending,
-      });
-      grp.add(new THREE.LineSegments(dashGeom, dashMat));
-      disposables.push(dashGeom, dashMat);
-
-      // Orbiting data nodes along this track
-      const nodeGeom = new THREE.SphereGeometry(0.038, 10, 10);
-      const nodeMat = new THREE.MeshBasicMaterial({
-        color: colorHex,
+    const leftGalaxyTex = createSpiralGalaxyTexture(
+      'rgba(254,240,138,0.95)',
+      'rgba(244,114,182,0.55)',
+      'rgba(99,102,241,0.25)'
+    );
+    const leftGalaxy = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.6, 5.6),
+      new THREE.MeshBasicMaterial({
+        map: leftGalaxyTex,
         transparent: true,
         opacity: 0.92,
-        blending,
-      });
-      disposables.push(nodeGeom, nodeMat);
-      for (let n = 0; n < nodeCount; n++) {
-        const ang = (n / nodeCount) * Math.PI * 2;
-        const orb = new THREE.Mesh(nodeGeom, nodeMat);
-        orb.position.set(Math.cos(ang) * radius, Math.sin(ang) * radius, 0);
-        grp.add(orb);
-      }
+        depthWrite: false,
+      })
+    );
+    leftGalaxy.position.set(-10.2, -3.8, -2.5);
+    leftGalaxy.rotation.set(-0.45, 0.35, 0.4);
+    spaceGroup.add(leftGalaxy);
 
-      hudGroup.add(grp);
-      return grp;
+    // Far Right: Cosmic Blue Milky Way Band + Small Galaxy + Planets
+    const rightGalaxyTex = createSpiralGalaxyTexture(
+      'rgba(224,242,254,0.9)',
+      'rgba(56,189,248,0.55)',
+      'rgba(129,140,248,0.25)'
+    );
+    const rightMilkyWay = new THREE.Mesh(
+      new THREE.PlaneGeometry(9.5, 9.5),
+      new THREE.MeshBasicMaterial({
+        map: rightGalaxyTex,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      })
+    );
+    rightMilkyWay.position.set(12.2, 0.6, -4);
+    rightMilkyWay.rotation.set(0.3, -0.65, -0.75);
+    spaceGroup.add(rightMilkyWay);
+
+    const lowerRightGalaxy = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 3.4),
+      new THREE.MeshBasicMaterial({
+        map: leftGalaxyTex,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+      })
+    );
+    lowerRightGalaxy.position.set(9.4, -3.5, -2);
+    lowerRightGalaxy.rotation.set(-0.5, -0.3, 0.5);
+    spaceGroup.add(lowerRightGalaxy);
+
+    // Small 3D Shaded Planets in Corners
+    const planet1 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.36, 24, 24),
+      new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0c4a6e,
+        roughness: 0.6,
+      })
+    );
+    planet1.position.set(8.8, 0.2, -1.5);
+    spaceGroup.add(planet1);
+
+    const planet2 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 20, 20),
+      new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0x78350f,
+        roughness: 0.5,
+      })
+    );
+    planet2.position.set(7.4, 3.6, -1.8);
+    spaceGroup.add(planet2);
+
+    // =========================================================
+    // 2. FOREGROUND 3D HOLOGRAPHIC SPHERE (INTERACTIVE)
+    // =========================================================
+    const orbGroup = new THREE.Group();
+    orbGroup.position.set(0, 0.35, 0);
+    scene.add(orbGroup);
+
+    // Solid Faceted 3D Crystal Core
+    const coreGeo = new THREE.IcosahedronGeometry(0.68, 1);
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 1.15,
+      roughness: 0.25,
+      metalness: 0.3,
+      flatShading: true,
+    });
+    const crystalCore = new THREE.Mesh(coreGeo, coreMat);
+    orbGroup.add(crystalCore);
+
+    // Core Wireframe Edges
+    const coreWire = new THREE.LineSegments(
+      new THREE.EdgesGeometry(coreGeo),
+      new THREE.LineBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.65 })
+    );
+    crystalCore.add(coreWire);
+
+    // Subtle Radial Aura behind Core (NormalBlending so no white-out)
+    const auraTex = createRadialTexture([
+      [0, 'rgba(245, 158, 11, 0.42)'],
+      [0.5, 'rgba(245, 158, 11, 0.14)'],
+      [1, 'rgba(245, 158, 11, 0)'],
+    ]);
+    const auraMat = new THREE.SpriteMaterial({
+      map: auraTex,
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+    });
+    const coreAura = new THREE.Sprite(auraMat);
+    coreAura.scale.set(3.2, 3.2, 1);
+    orbGroup.add(coreAura);
+
+    // Inner Geodesic Lattice Sphere
+    const innerGeo = new THREE.IcosahedronGeometry(1.18, 2);
+    const innerWireMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.28,
+    });
+    const innerLattice = new THREE.Mesh(innerGeo, innerWireMat);
+    orbGroup.add(innerLattice);
+
+    // Outer Fibonacci Particle Shell
+    const shellCount = 1400;
+    const shellGeo = new THREE.BufferGeometry();
+    const shellPos = new Float32Array(shellCount * 3);
+    const shellColors = new Float32Array(shellCount * 3);
+    const shellRadius = 1.72;
+
+    for (let i = 0; i < shellCount; i++) {
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / shellCount);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      shellPos[i * 3] = shellRadius * Math.sin(phi) * Math.cos(theta);
+      shellPos[i * 3 + 1] = shellRadius * Math.sin(phi) * Math.sin(theta);
+      shellPos[i * 3 + 2] = shellRadius * Math.cos(phi);
+    }
+    shellGeo.setAttribute('position', new THREE.BufferAttribute(shellPos, 3));
+    shellGeo.setAttribute('color', new THREE.BufferAttribute(shellColors, 3));
+
+    const shellMat = new THREE.PointsMaterial({
+      size: 0.048,
+      map: starTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const particleShell = new THREE.Points(shellGeo, shellMat);
+    orbGroup.add(particleShell);
+
+    // 3D Gyroscope Torus Rings
+    const ring1Mat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.7,
+      roughness: 0.3,
+    });
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.018, 12, 100), ring1Mat);
+    ring1.rotation.set(1.15, 0.35, 0);
+    orbGroup.add(ring1);
+
+    const ring2Mat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 0.7,
+      roughness: 0.3,
+    });
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.22, 0.016, 12, 100), ring2Mat);
+    ring2.rotation.set(-0.95, 0.55, 0.4);
+    orbGroup.add(ring2);
+
+    // Orbiting Satellite Nodes
+    const sat1 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.065, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0x34d399 })
+    );
+    ring1.add(sat1);
+    sat1.position.set(2.05, 0, 0);
+
+    const sat2 = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+    );
+    ring2.add(sat2);
+    sat2.position.set(-2.22, 0, 0);
+
+    // Theme Updater Function (Dark Mode: Gold + Cyan | Light Mode: Rose + Emerald)
+    let appliedDark: boolean | null = null;
+    const syncThemeColors = (dark: boolean) => {
+      if (appliedDark === dark) return;
+      appliedDark = dark;
+
+      spaceGroup.visible = dark;
+
+      const primary = new THREE.Color(dark ? '#f59e0b' : '#e11d48');
+      const secondary = new THREE.Color(dark ? '#22d3ee' : '#059669');
+
+      coreMat.color.copy(primary);
+      coreMat.emissive.copy(primary);
+      corePointLight.color.copy(primary);
+      rimLight1.color.copy(secondary);
+      rimLight2.color.copy(primary);
+
+      innerWireMat.color.copy(secondary);
+      ring1Mat.color.copy(primary);
+      ring1Mat.emissive.copy(primary);
+      ring2Mat.color.copy(secondary);
+      ring2Mat.emissive.copy(secondary);
+
+      auraMat.map = createRadialTexture(
+        dark
+          ? [
+              [0, 'rgba(245, 158, 11, 0.42)'],
+              [0.5, 'rgba(245, 158, 11, 0.12)'],
+              [1, 'rgba(245, 158, 11, 0)'],
+            ]
+          : [
+              [0, 'rgba(225, 29, 72, 0.34)'],
+              [0.5, 'rgba(225, 29, 72, 0.10)'],
+              [1, 'rgba(225, 29, 72, 0)'],
+            ]
+      );
+      auraMat.needsUpdate = true;
+
+      const colAttr = shellGeo.getAttribute('color') as THREE.BufferAttribute;
+      for (let i = 0; i < shellCount; i++) {
+        const c = i % 3 === 0 ? primary : secondary;
+        colAttr.setXYZ(i, c.r, c.g, c.b);
+      }
+      colAttr.needsUpdate = true;
     };
 
-    const arcRing1 = createArcRing(1.58, 0.012, 4, Math.PI * 0.34, secondaryHex, isDark ? 0.65 : 0.55, Math.PI / 2.4, 0.3);
-    const arcRing2 = createArcRing(1.82, 0.014, 3, Math.PI * 0.42, primaryHex, isDark ? 0.58 : 0.5, -Math.PI / 3.2, -0.45);
-    const arcRing3 = createArcRing(2.08, 0.008, 6, Math.PI * 0.2, tertiaryHex, isDark ? 0.45 : 0.4, Math.PI / 6, 0.8);
+    syncThemeColors(darkModeRef.current);
 
-    const tickRing1 = createTickRing(1.9, 1.98, 72, secondaryHex, isDark ? 0.45 : 0.38, Math.PI / 2.8, 0.2);
-    const tickRing2 = createTickRing(1.44, 1.5, 48, primaryHex, isDark ? 0.42 : 0.35, -Math.PI / 2.5, -0.35);
+    // Interactive Drag ONLY for Foreground Orb (Space Background stays untouched)
+    let isDragging = false;
+    let prevX = 0;
+    let prevY = 0;
+    let targetRotX = 0;
+    let targetRotY = 0;
 
-    const dashOrbit1 = createDashedOrbit(1.7, 64, 4, primaryHex, Math.PI / 3.5, 0.6);
-    const dashOrbit2 = createDashedOrbit(2.22, 80, 6, secondaryHex, -Math.PI / 4, -0.4);
+    const onPointerDown = (e: PointerEvent) => {
+      isDragging = true;
+      prevX = e.clientX;
+      prevY = e.clientY;
+    };
 
-    // ─── Resize Handler (100vw x 100vh) ─────────────────────────────────────
-    const handleResize = () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+    const onPointerMove = (e: PointerEvent) => {
+      if (!isDragging) return;
+      const dx = e.clientX - prevX;
+      const dy = e.clientY - prevY;
+      prevX = e.clientX;
+      prevY = e.clientY;
+      targetRotY += dx * 0.006;
+      targetRotX += dy * 0.006;
+    };
+
+    const onPointerUp = () => {
+      isDragging = false;
+    };
+
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+
+    // Resize Handler
+    const onResize = () => {
+      if (!container) return;
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
       camera.aspect = w / h;
-      camera.position.z = w < 640 ? 6.2 : 5.0;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
-    window.addEventListener("resize", handleResize);
+    window.addEventListener('resize', onResize);
 
-    // ─── Mouse & Touch 3D Rotation ──────────────────────────────────────────
-    const onPointerMove = (e: PointerEvent) => {
-      const nx = e.clientX / window.innerWidth - 0.5;
-      const ny = e.clientY / window.innerHeight - 0.5;
-      pointerRef.current.hovering = true;
-      pointerRef.current.targetRy = nx * Math.PI * 1.1;
-      pointerRef.current.targetRx = ny * Math.PI * 0.65;
-    };
-    const onPointerLeave = () => {
-      pointerRef.current.hovering = false;
-    };
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerleave", onPointerLeave);
-
-    // ─── Animation Loop ─────────────────────────────────────────────────────
-    let animId = 0;
-    let time = 0;
+    // Smooth Animation Loop
+    const clock = new THREE.Clock();
+    let frameId = 0;
 
     const animate = () => {
-      animId = requestAnimationFrame(animate);
-      time += 0.016;
+      frameId = requestAnimationFrame(animate);
+      const delta = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
 
-      const ptr = pointerRef.current;
-      if (!ptr.hovering) {
-        ptr.targetRy += 0.005;
+      syncThemeColors(darkModeRef.current);
+
+      // Foreground Orb Smooth Rotation (No Shaking)
+      targetRotY += delta * 0.16;
+      orbGroup.rotation.y += (targetRotY - orbGroup.rotation.y) * 0.08;
+      orbGroup.rotation.x += (targetRotX - orbGroup.rotation.x) * 0.08;
+
+      crystalCore.rotation.y -= delta * 0.25;
+      crystalCore.rotation.x += delta * 0.12;
+      innerLattice.rotation.y += delta * 0.18;
+      ring1.rotation.z += delta * 0.32;
+      ring2.rotation.z -= delta * 0.24;
+
+      const pulse = 1 + Math.sin(elapsed * 2.0) * 0.035;
+      crystalCore.scale.setScalar(pulse);
+
+      // Autonomous Slow Motion for Dark Mode Deep-Space Universe
+      if (darkModeRef.current) {
+        accretionDisk.rotation.z += delta * 0.18;
+        leftGalaxy.rotation.z += delta * 0.045;
+        lowerRightGalaxy.rotation.z -= delta * 0.055;
+        rightMilkyWay.rotation.z += delta * 0.02;
+        planet1.rotation.y += delta * 0.25;
+        planet2.rotation.y -= delta * 0.3;
+        starField.rotation.z += delta * 0.004;
       }
-
-      brainGroup.rotation.x += (ptr.targetRx - brainGroup.rotation.x) * 0.06;
-      brainGroup.rotation.y += (ptr.targetRy - brainGroup.rotation.y) * 0.06;
-
-      // Counter-rotating gyroscope telemetry rings
-      arcRing1.rotation.z += 0.0065;
-      arcRing2.rotation.z -= 0.0052;
-      arcRing3.rotation.z += 0.0038;
-      tickRing1.rotation.z -= 0.0025;
-      tickRing2.rotation.z += 0.0032;
-      dashOrbit1.rotation.z += 0.0045;
-      dashOrbit2.rotation.z -= 0.0035;
-
-    // Smooth, calm breathing rotation & stable core without any jitter or shaking
-    const corePulse = 1.0 + 0.05 * Math.sin(time * 2.0);
-    coreGroup.scale.set(corePulse, corePulse, corePulse);
-    crystalMesh.rotation.y = time * 0.5;
-    crystalMesh.rotation.x = Math.sin(time * 0.3) * 0.2;
-    coreSprite1.material.opacity = 0.28 + 0.08 * Math.sin(time * 3.0);
-    coreSprite2.material.opacity = 0.18 + 0.06 * Math.cos(time * 2.5);
-
-    // Smooth rotation using delta * 0.25 equivalent
-    brainGroup.rotation.y += 0.0025;
-
-    // Subtle holographic synaptic pulse & particle vibrancy
-    lineMat.opacity = (isDark ? 0.55 : 0.48) + 0.1 * Math.sin(time * 2.0);
-    particleMat.size = isDark ? 0.075 : 0.085;
-
-      // Animate electrical light pulses along fibers
-      pulseParticles.forEach((item) => {
-        item.progress += item.speed * 0.016;
-        if (item.progress > 1) item.progress = 0;
-        const currentPos = new THREE.Vector3().lerpVectors(
-          item.path[0],
-          item.path[1],
-          item.progress
-        );
-        item.mesh.position.copy(currentPos);
-      });
-
-      // Drift ambient dust particles
-      dustField.rotation.y = time * 0.05;
 
       renderer.render(scene, camera);
     };
@@ -539,20 +540,23 @@ export default function HolographicBrain({
     animate();
 
     return () => {
-      cancelAnimationFrame(animId);
-      window.removeEventListener("resize", handleResize);
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerleave", onPointerLeave);
-      disposables.forEach((d) => d.dispose());
+      cancelAnimationFrame(frameId);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('resize', onResize);
       renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
     };
-  }, [isDark]);
+  }, []);
 
   return (
     <div
-      ref={containerRef}
-      className={`fixed inset-0 w-screen h-screen pointer-events-none z-0 overflow-hidden ${className}`}
-      aria-hidden="true"
+      ref={mountRef}
+      className="fixed inset-0 w-full h-full pointer-events-auto"
+      style={{ zIndex: 0 }}
     />
   );
 }
