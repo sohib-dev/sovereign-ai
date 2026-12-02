@@ -154,21 +154,21 @@ export default function HolographicBrain({
     brainGroup.add(coreGroup);
 
     // Inner dynamic PointLight for real 3D illumination
-    const corePointLight = new THREE.PointLight(isDark ? 0xf59e0b : 0xe11d48, 3.5, 6.0);
+    const corePointLight = new THREE.PointLight(isDark ? 0xf59e0b : 0xe11d48, 1.6, 5.0);
     coreGroup.add(corePointLight);
 
-    // Glowing Faceted 3D Crystal Core (MeshPhysicalMaterial with high emissive intensity)
-    const crystalGeo = new THREE.IcosahedronGeometry(0.55, 1);
+    // Glowing Faceted 3D Crystal Core (MeshPhysicalMaterial with softer emissive intensity)
+    const crystalGeo = new THREE.IcosahedronGeometry(0.50, 1);
     const crystalMat = new THREE.MeshPhysicalMaterial({
       color: isDark ? 0xfbbf24 : 0xf43f5e,
       emissive: isDark ? 0xf59e0b : 0xe11d48,
-      emissiveIntensity: 2.2,
+      emissiveIntensity: 1.1,
       roughness: 0.1,
       metalness: 0.2,
-      transmission: 0.6,
+      transmission: 0.7,
       thickness: 1.2,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.75,
       blending: THREE.AdditiveBlending,
     });
     const crystalMesh = new THREE.Mesh(crystalGeo, crystalMat);
@@ -180,7 +180,7 @@ export default function HolographicBrain({
       map: coreGlowTexture,
       color: isDark ? 0xf59e0b : 0xe11d48,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.32,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -188,18 +188,18 @@ export default function HolographicBrain({
       map: coreGlowTexture,
       color: isDark ? 0x22d3ee : 0x059669,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.22,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     disposables.push(auraMat1, auraMat2);
 
     const coreSprite1 = new THREE.Sprite(auraMat1);
-    coreSprite1.scale.set(4.5, 4.5, 1);
+    coreSprite1.scale.set(2.25, 2.25, 1);
     coreGroup.add(coreSprite1);
 
     const coreSprite2 = new THREE.Sprite(auraMat2);
-    coreSprite2.scale.set(7.0, 7.0, 1);
+    coreSprite2.scale.set(3.5, 3.5, 1);
     coreGroup.add(coreSprite2);
 
     // ─── 2. Glowing Synaptic Constellation Lines ────────────────────────────
@@ -504,12 +504,12 @@ export default function HolographicBrain({
       dashOrbit2.rotation.z -= 0.0035;
 
     // Smooth, calm breathing rotation & stable core without any jitter or shaking
-    const corePulse = 1.0 + 0.08 * Math.sin(time * 2.0);
+    const corePulse = 1.0 + 0.05 * Math.sin(time * 2.0);
     coreGroup.scale.set(corePulse, corePulse, corePulse);
     crystalMesh.rotation.y = time * 0.5;
     crystalMesh.rotation.x = Math.sin(time * 0.3) * 0.2;
-    coreSprite1.material.opacity = 0.75 + 0.15 * Math.sin(time * 3.0);
-    coreSprite2.material.opacity = 0.4 + 0.15 * Math.cos(time * 2.5);
+    coreSprite1.material.opacity = 0.28 + 0.08 * Math.sin(time * 3.0);
+    coreSprite2.material.opacity = 0.18 + 0.06 * Math.cos(time * 2.5);
 
     // Smooth rotation using delta * 0.25 equivalent
     brainGroup.rotation.y += 0.0025;
