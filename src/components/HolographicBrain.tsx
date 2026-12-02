@@ -49,10 +49,11 @@ export default function HolographicBrain({
     rootGroup.add(brainGroup);
 
     const blending = isDark ? THREE.AdditiveBlending : THREE.NormalBlending;
-    const primaryHex = isDark ? "#f59e0b" : "#e11d48";
-    const secondaryHex = isDark ? "#22d3ee" : "#fb7185";
-    const tertiaryHex = isDark ? "#fbbf24" : "#be123c";
-    const wireHex = isDark ? "#22d3ee" : "#9f1239";
+    // Dual-Tone Palette: Light Mode = Rose & Electric Violet; Dark Mode = Neon Cyan & Amber Gold
+    const primaryHex = isDark ? "#22d3ee" : "#e11d48";
+    const secondaryHex = isDark ? "#f59e0b" : "#7c3aed";
+    const tertiaryHex = isDark ? "#fbbf24" : "#fb7185";
+    const wireHex = isDark ? "#22d3ee" : "#a78bfa";
 
     const primaryColor = new THREE.Color(primaryHex);
     const secondaryColor = new THREE.Color(secondaryHex);
@@ -60,161 +61,38 @@ export default function HolographicBrain({
 
     const disposables: Array<{ dispose: () => void }> = [];
 
-    // ─── 0. Sculpted Translucent 3D Brain Cortex Mesh (Left/Right Hemispheres) ─
-    const cortexGroup = new THREE.Group();
-    brainGroup.add(cortexGroup);
-
-    const hemisphereGeo = new THREE.SphereGeometry(0.88, 32, 32);
-    // Deform into organic hemisphere lobes
-    const posAttr = hemisphereGeo.attributes.position;
-    const v3 = new THREE.Vector3();
-    for (let i = 0; i < posAttr.count; i++) {
-      v3.fromBufferAttribute(posAttr, i);
-      v3.y *= 0.82;
-      v3.z *= 1.28;
-      if (v3.z > 0) v3.x *= (1 - 0.14 * (v3.z / 1.2));
-      posAttr.setXYZ(i, v3.x, v3.y, v3.z);
-    }
-    hemisphereGeo.computeVertexNormals();
-
-    const cortexMat = new THREE.MeshBasicMaterial({
-      color: isDark ? 0x22d3ee : 0xe11d48,
-      wireframe: true,
-      transparent: true,
-      opacity: isDark ? 0.12 : 0.09,
-      blending,
-    });
-    disposables.push(hemisphereGeo, cortexMat);
-
-    [-1, 1].forEach((side) => {
-      const hemi = new THREE.Mesh(hemisphereGeo, cortexMat);
-      hemi.position.set(side * 0.38, 0.12, 0);
-      hemi.scale.set(0.95, 0.98, 1.02);
-      cortexGroup.add(hemi);
-    });
-
-    const primaryColor = new THREE.Color(primaryHex);
-    const secondaryColor = new THREE.Color(secondaryHex);
-    const tertiaryColor = new THREE.Color(tertiaryHex);
-
-    const disposables: Array<{ dispose: () => void }> = [];
-
-    // ─── 1. Sculpted Anatomical Brain (Cerebrum + Fissure + Gyri + Cerebellum) ─
-    const cerebrumCount = 2200;
-    const cerebellumCount = 480;
-    const totalParticles = cerebrumCount + cerebellumCount;
-    const positions = new Float32Array(totalParticles * 3);
-    const colors = new Float32Array(totalParticles * 3);
+    // ─── 1. Spherical Holographic Core & Fibonacci Particle Shell ───────────
+    const particleCount = 1800;
+    const sphereRadius = 1.55;
+    const positions = new Float32Array(particleCount * 3);
+    const colors = new Float32Array(particleCount * 3);
     const hubPoints: THREE.Vector3[] = [];
 
-    // 1a. Left & Right Cerebral Hemispheres with central fissure & gyri ridges
-    for (let i = 0; i < cerebrumCount; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const u = Math.random();
-      const v = Math.random();
-      const theta = 2 * Math.PI * u;
-      const phi = Math.acos(2 * v - 1);
+    const phiOffset = Math.PI * (3.0 - Math.sqrt(5.0)); // Golden ratio
 
-      const isCore = i % 6 === 0;
-      const rBase = isCore ? 0.45 + Math.random() * 0.42 : 0.94 + Math.random() * 0.12;
+    for (let i = 0; i < particleCount; i++) {
+      const y = 1 - (i / (particleCount - 1)) * 2;
+      const radiusAtY = Math.sqrt(1 - y * y);
+      const theta = phiOffset * i;
 
-      const sinPhi = Math.sin(phi);
-      const cosPhi = Math.cos(phi);
-      const cosTheta = Math.cos(theta);
-      const sinTheta = Math.sin(theta);
-
-      // Base anatomical cerebrum proportions
-      let x = sinPhi * cosTheta * rBase;
-      let y = cosPhi * rBase * 0.84;
-      let z = sinPhi * sinTheta * rBase * 1.26;
-
-      // Taper frontal pole slightly (+z) and widen temporal/parietal region
-      const frontalTaper = z > 0 ? 1 - 0.16 * Math.min(1, z / 1.2) : 1;
-      x *= frontalTaper;
-
-      // Subtle temporal lobe bulge on lower-lateral sides
-      if (y < 0.05 && z > -0.35 && z < 0.55) {
-        const temporalFactor = Math.exp(-Math.pow((z - 0.1) / 0.45, 2)) * (0.05 - y);
-        x += Math.sign(x || 1) * temporalFactor * 0.24;
-        y -= temporalFactor * 0.12;
-      }
-
-      // Flatten medial wall & create distinct central longitudinal fissure
-      const medialDist = Math.abs(x);
-      x = (medialDist * 0.6 + 0.12) * side;
-
-      // Flatten inferior base slightly
-      if (y < -0.25) {
-        y = -0.25 + (y + 0.25) * 0.55;
-      }
-
-      // Cortical gyri & sulci fold ridges
-      const gyriWave =
-        Math.sin(theta * 6 + phi * 3.5) * Math.cos(phi * 5 - theta * 2.5) +
-        0.5 * Math.sin(theta * 11 - phi * 7);
-      const fold = 1 + 0.058 * gyriWave;
-      x *= fold;
-      y *= fold;
-      z *= fold;
-
-      // Slight upward shift so cerebellum sits naturally underneath
-      y += 0.14;
+      const x = Math.cos(theta) * radiusAtY * sphereRadius;
+      const z = Math.sin(theta) * radiusAtY * sphereRadius;
+      const py = y * sphereRadius;
 
       positions[i * 3] = x;
-      positions[i * 3 + 1] = y;
+      positions[i * 3 + 1] = py;
       positions[i * 3 + 2] = z;
 
-      if (i % 20 === 0) {
-        hubPoints.push(new THREE.Vector3(x, y, z));
+      const vPos = new THREE.Vector3(x, py, z);
+      if (i % 18 === 0) {
+        hubPoints.push(vPos);
       }
 
-      const crestBoost = (gyriWave + 1.5) / 3;
-      const c =
-        i % 3 === 0
-          ? primaryColor.clone().lerp(secondaryColor, crestBoost * 0.35)
-          : secondaryColor.clone().lerp(tertiaryColor, 1 - crestBoost * 0.7);
+      const mixFactor = (y + 1) * 0.5;
+      const c = primaryColor.clone().lerp(secondaryColor, (Math.sin(i * 0.2) + 1) * 0.5);
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
-    }
-
-    // 1b. Lower-Back Cerebellum (twin hemispheres + horizontal folia striations)
-    for (let j = 0; j < cerebellumCount; j++) {
-      const idx = cerebrumCount + j;
-      const side = j % 2 === 0 ? -1 : 1;
-      const u = Math.random();
-      const v = Math.random();
-      const theta = 2 * Math.PI * u;
-      const phi = Math.acos(2 * v - 1);
-
-      const r = 0.34 + Math.random() * 0.08;
-      let cx = Math.sin(phi) * Math.cos(theta) * r * 0.92;
-      let cy = Math.cos(phi) * r * 0.68;
-      let cz = Math.sin(phi) * Math.sin(theta) * r * 0.85;
-
-      // Horizontal cerebellar folia ridges
-      const folia = 1 + 0.055 * Math.sin(cy * 28);
-      cx *= folia;
-      cz *= folia;
-
-      // Position at lower-back beneath occipital lobes
-      const x = (Math.abs(cx) * 0.78 + 0.06) * side;
-      const y = cy - 0.52;
-      const z = cz - 0.68;
-
-      positions[idx * 3] = x;
-      positions[idx * 3 + 1] = y;
-      positions[idx * 3 + 2] = z;
-
-      if (j % 24 === 0) {
-        hubPoints.push(new THREE.Vector3(x, y, z));
-      }
-
-      const mix = (Math.sin(j * 0.37) + 1) * 0.5;
-      const c = tertiaryColor.clone().lerp(primaryColor, mix);
-      colors[idx * 3] = c.r;
-      colors[idx * 3 + 1] = c.g;
-      colors[idx * 3 + 2] = c.b;
     }
 
     const particleGeom = new THREE.BufferGeometry();
@@ -234,31 +112,37 @@ export default function HolographicBrain({
     brainGroup.add(brainPoints);
     disposables.push(particleGeom, particleMat);
 
-    // ─── 1c. Inner Wireframe Hemisphere Cores ────────────────────────────────
-    const coreGeom = new THREE.IcosahedronGeometry(0.62, 2);
-    const coreMat = new THREE.MeshBasicMaterial({
+    // ─── 1b. Inner Rotating Wireframe Geodesic Sphere & Glowing Core ────────
+    const innerGeo = new THREE.IcosahedronGeometry(1.05, 3);
+    const innerMat = new THREE.MeshBasicMaterial({
       color: wireHex,
       wireframe: true,
       transparent: true,
-      opacity: isDark ? 0.16 : 0.14,
+      opacity: isDark ? 0.22 : 0.18,
       blending,
     });
-    disposables.push(coreGeom, coreMat);
+    const innerSphere = new THREE.Mesh(innerGeo, innerMat);
+    brainGroup.add(innerSphere);
+    disposables.push(innerGeo, innerMat);
 
-    [-1, 1].forEach((side) => {
-      const hemiCore = new THREE.Mesh(coreGeom, coreMat);
-      hemiCore.scale.set(0.66, 0.78, 1.16);
-      hemiCore.position.set(side * 0.36, 0.14, 0);
-      brainGroup.add(hemiCore);
+    const coreGlowGeo = new THREE.SphereGeometry(0.55, 24, 24);
+    const coreGlowMat = new THREE.MeshBasicMaterial({
+      color: primaryHex,
+      transparent: true,
+      opacity: isDark ? 0.35 : 0.28,
+      blending,
     });
+    const coreGlow = new THREE.Mesh(coreGlowGeo, coreGlowMat);
+    brainGroup.add(coreGlow);
+    disposables.push(coreGlowGeo, coreGlowMat);
 
-    // ─── 2. Pulsing Neural Pathways ─────────────────────────────────────────
+    // ─── 2. Glowing Synaptic Constellation Lines ────────────────────────────
     const lineVertices: number[] = [];
     const lineColors: number[] = [];
     for (let i = 0; i < hubPoints.length; i++) {
       for (let j = i + 1; j < hubPoints.length; j++) {
         const dist = hubPoints[i].distanceTo(hubPoints[j]);
-        if (dist < 0.68) {
+        if (dist < 0.65) {
           lineVertices.push(
             hubPoints[i].x,
             hubPoints[i].y,
@@ -267,7 +151,7 @@ export default function HolographicBrain({
             hubPoints[j].y,
             hubPoints[j].z
           );
-          const c = (i + j) % 3 === 0 ? primaryColor : secondaryColor;
+          const c = (i + j) % 2 === 0 ? primaryColor : secondaryColor;
           lineColors.push(c.r, c.g, c.b, c.r, c.g, c.b);
         }
       }
@@ -280,7 +164,7 @@ export default function HolographicBrain({
     const lineMat = new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: isDark ? 0.45 : 0.36,
+      opacity: isDark ? 0.45 : 0.38,
       blending,
     });
     brainGroup.add(new THREE.LineSegments(lineGeom, lineMat));
