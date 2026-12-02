@@ -123,9 +123,7 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
     const spaceAlphaMap = new THREE.CanvasTexture(radialAlphaCanvas);
     spaceAlphaMap.needsUpdate = true;
 
-    const swirlUniformsList: Array<{ uTime: { value: number } }> = [];
-
-    const createSwirlSpaceObject = (options: {
+    const createSpaceObject = (options: {
       url: string;
       w: number;
       h: number;
@@ -133,89 +131,48 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
       y: number;
       z: number;
       opacity: number;
-      tiltX: number;
-      tiltY: number;
-      tiltZ: number;
-      swirlStrength: number;
-      withOrbitDust?: boolean;
-      dustColors?: [string, string];
+      tiltX?: number;
+      tiltY?: number;
+      tiltZ?: number;
+      accretionDustCount?: number;
     }) => {
       const group = new THREE.Group();
       group.position.set(options.x, options.y, options.z);
-      group.rotation.set(options.tiltX, options.tiltY, options.tiltZ);
+      group.rotation.set(options.tiltX || 0, options.tiltY || 0, options.tiltZ || 0);
 
       const tex = textureLoader.load(options.url);
       tex.colorSpace = THREE.SRGBColorSpace;
 
-      const uniforms = {
-        uMap: { value: tex },
-        uAlphaMap: { value: spaceAlphaMap },
-        uTime: { value: 0 },
-        uOpacity: { value: options.opacity },
-        uSwirlStrength: { value: options.swirlStrength },
-      };
-      swirlUniformsList.push(uniforms);
-
-      const mat = new THREE.ShaderMaterial({
-        uniforms,
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        alphaMap: spaceAlphaMap,
         transparent: true,
+        opacity: options.opacity,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
-        vertexShader: `
-          varying vec2 vUv;
-          void main() {
-            vUv = uv;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform sampler2D uMap;
-          uniform sampler2D uAlphaMap;
-          uniform float uTime;
-          uniform float uOpacity;
-          uniform float uSwirlStrength;
-          varying vec2 vUv;
-
-          void main() {
-            vec2 centered = vUv - 0.5;
-            float dist = length(centered);
-            float kepler = (uSwirlStrength / (dist + 0.22)) * sin(uTime * 0.9 - dist * 6.5);
-            float s = sin(kepler);
-            float c = cos(kepler);
-            vec2 swirled = vec2(
-              centered.x * c - centered.y * s,
-              centered.x * s + centered.y * c
-            ) + 0.5;
-
-            vec4 tex = texture2D(uMap, clamp(swirled, 0.0, 1.0));
-            float mask = texture2D(uAlphaMap, vUv).g;
-            gl_FragColor = vec4(tex.rgb * uOpacity * mask, tex.a * mask * uOpacity);
-          }
-        `,
       });
 
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(options.w, options.h), mat);
       group.add(plane);
 
-      // 3D ring of 350 glowing orbiting star-dust particles
       let dustRing: THREE.Points | null = null;
-      if (options.withOrbitDust) {
-        const dustCount = 350;
+      if (options.accretionDustCount && options.accretionDustCount > 0) {
+        const dustCount = options.accretionDustCount;
         const dustGeo = new THREE.BufferGeometry();
         const dustPos = new Float32Array(dustCount * 3);
         const dustCol = new Float32Array(dustCount * 3);
-        const c1 = new THREE.Color(options.dustColors?.[0] || '#fde68a');
-        const c2 = new THREE.Color(options.dustColors?.[1] || '#f472b6');
-        const minR = Math.min(options.w, options.h) * 0.16;
-        const maxR = Math.min(options.w, options.h) * 0.48;
+        const c1 = new THREE.Color('#fde68a');
+        const c2 = new THREE.Color('#f59e0b');
+        const minR = options.w * 0.16;
+        const maxR = options.w * 0.42;
 
         for (let i = 0; i < dustCount; i++) {
           const ang = Math.random() * Math.PI * 2;
           const r = minR + Math.random() * (maxR - minR);
           dustPos[i * 3] = Math.cos(ang) * r;
-          dustPos[i * 3 + 1] = Math.sin(ang) * r;
-          dustPos[i * 3 + 2] = (Math.random() - 0.5) * 0.65;
+          dustPos[i * 3 + 1] = Math.sin(ang) * r * 0.36;
+          dustPos[i * 3 + 2] = (Math.random() - 0.5) * 0.4;
 
           const mixed = c1.clone().lerp(c2, Math.random());
           dustCol[i * 3] = mixed.r;
@@ -228,11 +185,11 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
         dustRing = new THREE.Points(
           dustGeo,
           new THREE.PointsMaterial({
-            size: 0.13,
+            size: 0.14,
             map: softDotTex,
             vertexColors: true,
             transparent: true,
-            opacity: 0.9,
+            opacity: 0.92,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
           })
@@ -244,38 +201,7 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
       return { group, plane, dustRing };
     };
 
-    const createSpaceBackdropPlane = (
-      url: string,
-      w: number,
-      h: number,
-      x: number,
-      y: number,
-      z: number,
-      opacity: number,
-      rotZ: number
-    ) => {
-      const tex = textureLoader.load(url);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshBasicMaterial({
-        map: tex,
-        alphaMap: spaceAlphaMap,
-        transparent: true,
-        opacity,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
-      mesh.position.set(x, y, z);
-      mesh.rotation.z = rotZ;
-      spaceGroup.add(mesh);
-      return mesh;
-    };
-
-    // Rich Twinkling Starfield across Z-depths (-12 to -24)
-    const starCount = 3400;
-    const starGeo = new THREE.BufferGeometry();
-    const starPos = new Float32Array(starCount * 3);
-    const starCol = new Float32Array(starCount * 3);
+    // Brighter 4,500 Multi-Sized Background Stars across the dark canvas
     const palette = [
       new THREE.Color('#ffffff'),
       new THREE.Color('#bae6fd'),
@@ -284,107 +210,106 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
       new THREE.Color('#c4b5fd'),
     ];
 
-    for (let i = 0; i < starCount; i++) {
-      starPos[i * 3] = (Math.random() - 0.5) * 46;
-      starPos[i * 3 + 1] = (Math.random() - 0.5) * 26;
-      starPos[i * 3 + 2] = -12 - Math.random() * 12;
+    const createStarLayer = (count: number, size: number, minBrightness: number) => {
+      const geo = new THREE.BufferGeometry();
+      const pos = new Float32Array(count * 3);
+      const col = new Float32Array(count * 3);
 
-      const c = palette[Math.floor(Math.random() * palette.length)];
-      const brightness = Math.random() * 0.7 + 0.3;
-      starCol[i * 3] = c.r * brightness;
-      starCol[i * 3 + 1] = c.g * brightness;
-      starCol[i * 3 + 2] = c.b * brightness;
-    }
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-    starGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
+      for (let i = 0; i < count; i++) {
+        pos[i * 3] = (Math.random() - 0.5) * 56;
+        pos[i * 3 + 1] = (Math.random() - 0.5) * 32;
+        pos[i * 3 + 2] = -14 - Math.random() * 14;
 
-    const starField = new THREE.Points(
-      starGeo,
-      new THREE.PointsMaterial({
-        size: 0.14,
-        map: softDotTex,
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.95,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    spaceGroup.add(starField);
+        const c = palette[Math.floor(Math.random() * palette.length)];
+        const brightness = minBrightness + Math.random() * (1 - minBrightness);
+        col[i * 3] = c.r * brightness;
+        col[i * 3 + 1] = c.g * brightness;
+        col[i * 3 + 2] = c.b * brightness;
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
 
-    // Top-Left (z = -15): Large Black Hole with live Keplerian swirl + 350 orbiting dust
-    const blackHoleObj = createSwirlSpaceObject({
+      const pts = new THREE.Points(
+        geo,
+        new THREE.PointsMaterial({
+          size,
+          map: softDotTex,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.98,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        })
+      );
+      spaceGroup.add(pts);
+      return pts;
+    };
+
+    const starFieldFine = createStarLayer(3200, 0.15, 0.45);
+    const starFieldBright = createStarLayer(1300, 0.28, 0.7);
+
+    // Top-Left (z = -18): Large Crisp Black Hole + 300 Golden Accretion-Disk Particles
+    const blackHoleObj = createSpaceObject({
       url: '/space/blackhole.jpg',
+      w: 13,
+      h: 13,
+      x: -13.5,
+      y: 6.2,
+      z: -18,
+      opacity: 0.96,
+      tiltZ: -0.22,
+      accretionDustCount: 300,
+    });
+    const blackHoleBaseY = blackHoleObj.group.position.y;
+
+    // Mid-Left (z = -24): Wide Atmospheric Pink Nebula
+    const nebulaPinkObj = createSpaceObject({
+      url: '/space/nebula-pink.jpg',
+      w: 22,
+      h: 16,
+      x: -16.5,
+      y: 0.2,
+      z: -24,
+      opacity: 0.72,
+      tiltZ: 0.12,
+    });
+
+    // Bottom-Left (z = -17): Large 3D-Tilted Golden Spiral Galaxy
+    const galaxyGoldObj = createSpaceObject({
+      url: '/space/galaxy-gold.jpg',
+      w: 12,
+      h: 12,
+      x: -12.6,
+      y: -5.8,
+      z: -17,
+      opacity: 0.92,
+      tiltX: 0.65,
+      tiltY: 0.25,
+    });
+
+    // Far-Right (z = -22): Massive Angled Cosmic Blue Milky Way Band
+    const milkywayBlueObj = createSpaceObject({
+      url: '/space/milkyway-blue.jpg',
+      w: 22,
+      h: 24,
+      x: 16.5,
+      y: 0.4,
+      z: -22,
+      opacity: 0.88,
+      tiltZ: -0.28,
+    });
+
+    // Bottom-Right (z = -19): Medium-Large 3D-Tilted Purple Galaxy
+    const galaxyPurpleObj = createSpaceObject({
+      url: '/space/galaxy-purpul.jpg',
       w: 9.5,
       h: 9.5,
-      x: -11.2,
-      y: 5.2,
-      z: -15,
-      opacity: 0.95,
-      tiltX: 0.25,
-      tiltY: 0.2,
-      tiltZ: -0.22,
-      swirlStrength: 0.35,
-      withOrbitDust: true,
-      dustColors: ['#fde68a', '#93c5fd'],
-    });
-
-    // Mid-Left (z = -22): Wide Atmospheric Pink Nebula
-    const nebulaPinkPlane = createSpaceBackdropPlane(
-      '/space/nebula-pink.jpg',
-      15,
-      12,
-      -15.0,
-      0.2,
-      -22,
-      0.68,
-      0.15
-    );
-
-    // Bottom-Left (z = -14): Large 3D-Tilted Golden Spiral Galaxy + 350 orbiting dust
-    const galaxyGoldObj = createSwirlSpaceObject({
-      url: '/space/galaxy-gold.jpg',
-      w: 8.5,
-      h: 8.5,
-      x: -10.6,
-      y: -4.6,
-      z: -14,
-      opacity: 0.92,
-      tiltX: 1.05,
-      tiltY: 0.22,
-      tiltZ: 0.28,
-      swirlStrength: 0.42,
-      withOrbitDust: true,
-      dustColors: ['#fef08a', '#f472b6'],
-    });
-
-    // Far-Right (z = -20): Massive Angled Cosmic Blue Milky Way Band
-    const milkywayBluePlane = createSpaceBackdropPlane(
-      '/space/milkyway-blue.jpg',
-      16,
-      18,
-      14.2,
-      0.4,
-      -20,
-      0.86,
-      -0.28
-    );
-
-    // Bottom-Right (z = -16): Medium-Large 3D-Tilted Purple Galaxy + 350 orbiting dust
-    const galaxyPurpleObj = createSwirlSpaceObject({
-      url: '/space/galaxy-purpul.jpg',
-      w: 6.5,
-      h: 6.5,
-      x: 10.6,
-      y: -4.4,
-      z: -16,
+      x: 12.6,
+      y: -5.4,
+      z: -19,
       opacity: 0.9,
-      tiltX: 0.98,
-      tiltY: -0.25,
-      tiltZ: -0.35,
-      swirlStrength: 0.45,
-      withOrbitDust: true,
-      dustColors: ['#c4b5fd', '#38bdf8'],
+      tiltX: 0.6,
+      tiltY: -0.3,
     });
 
     // Realistic Shaded 3D Planets (Right Side Corners)
@@ -702,29 +627,29 @@ export default function HolographicBrain({ isDarkMode = true }: HolographicBrain
 
       // Independent Smooth Motion for Dark Mode Deep-Space Universe
       if (darkModeRef.current) {
-        swirlUniformsList.forEach((u) => {
-          u.uTime.value = elapsed;
-        });
-
         // Subtle autonomous 3D parallax camera drift across Z-depths
         camera.position.x = Math.sin(elapsed * 0.35) * 0.35;
         camera.position.y = 0.1 + Math.cos(elapsed * 0.25) * 0.2;
         camera.lookAt(0, 0.15, 0);
 
-        blackHoleObj.plane.rotation.z += delta * 0.2;
-        if (blackHoleObj.dustRing) blackHoleObj.dustRing.rotation.z += delta * 0.24;
+        // Black Hole: steady image with subtle floating sway + rotating golden accretion dust
+        blackHoleObj.group.position.y = blackHoleBaseY + Math.sin(elapsed * 0.4) * 0.12;
+        if (blackHoleObj.dustRing) {
+          blackHoleObj.dustRing.rotation.z += delta * 0.18;
+        }
 
-        galaxyGoldObj.plane.rotation.z += delta * 0.18;
-        if (galaxyGoldObj.dustRing) galaxyGoldObj.dustRing.rotation.z += delta * 0.22;
+        // Spiral Galaxies: clean local Z-axis rotation
+        galaxyGoldObj.plane.rotation.z += delta * 0.12;
+        galaxyPurpleObj.plane.rotation.z += delta * 0.12;
 
-        galaxyPurpleObj.plane.rotation.z -= delta * 0.16;
-        if (galaxyPurpleObj.dustRing) galaxyPurpleObj.dustRing.rotation.z -= delta * 0.2;
+        // Nebula & Milky Way: very slow subtle drift
+        nebulaPinkObj.plane.rotation.z += delta * 0.01;
+        milkywayBlueObj.plane.rotation.z += delta * 0.01;
 
-        nebulaPinkPlane.rotation.z += delta * 0.025;
-        milkywayBluePlane.rotation.z += delta * 0.02;
         planetBlue.rotation.y += delta * 0.22;
         planetAmber.rotation.y -= delta * 0.28;
-        starField.rotation.z += delta * 0.005;
+        starFieldFine.rotation.z += delta * 0.004;
+        starFieldBright.rotation.z += delta * 0.006;
       } else {
         camera.position.x = 0;
         camera.position.y = 0.1;
