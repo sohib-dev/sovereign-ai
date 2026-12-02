@@ -58,16 +58,17 @@ export default function HolographicBrain({
     // Helper: Create radial-gradient canvas texture for ultra-radiant glowing sprites & particles
     const createGlowingDotTexture = (innerColor = "#ffffff", outerColor = "#ff1744") => {
       const canvas = document.createElement("canvas");
-      canvas.width = 128;
-      canvas.height = 128;
+      canvas.width = 256;
+      canvas.height = 256;
       const ctx = canvas.getContext("2d");
       if (ctx) {
-        const grad = ctx.createRadialRing ? ctx.createRadialGradient(64, 64, 0, 64, 64, 64) : ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+        const grad = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
         grad.addColorStop(0, innerColor);
-        grad.addColorStop(0.35, outerColor);
+        grad.addColorStop(0.2, outerColor);
+        grad.addColorStop(0.6, outerColor);
         grad.addColorStop(1, "rgba(0,0,0,0)");
         ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 128, 128);
+        ctx.fillRect(0, 0, 256, 256);
       }
       const texture = new THREE.CanvasTexture(canvas);
       texture.needsUpdate = true;
@@ -75,7 +76,7 @@ export default function HolographicBrain({
     };
 
     const dotTexture = createGlowingDotTexture("#ffffff", isDark ? "#22d3ee" : "#ff1744");
-    const coreGlowTexture = createGlowingDotTexture("#ffffff", "#ff1744");
+    const coreGlowTexture = createGlowingDotTexture("#ffffff", isDark ? "#ff1744" : "#e11d48");
 
     const primaryColor = new THREE.Color(primaryHex);
     const secondaryColor = new THREE.Color(secondaryHex);
@@ -122,7 +123,7 @@ export default function HolographicBrain({
     particleGeom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
     const particleMat = new THREE.PointsMaterial({
-      size: isDark ? 0.052 : 0.058,
+      size: isDark ? 0.075 : 0.085,
       map: dotTexture,
       vertexColors: true,
       transparent: true,
@@ -153,11 +154,11 @@ export default function HolographicBrain({
     brainGroup.add(coreGroup);
 
     // 1. White-hot inner nucleus
-    const nucleusGeo = new THREE.SphereGeometry(0.32, 32, 32);
+    const nucleusGeo = new THREE.SphereGeometry(0.38, 32, 32);
     const nucleusMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.98,
+      opacity: 1.0,
       blending: THREE.AdditiveBlending,
     });
     const nucleusMesh = new THREE.Mesh(nucleusGeo, nucleusMat);
@@ -165,23 +166,23 @@ export default function HolographicBrain({
     disposables.push(nucleusGeo, nucleusMat);
 
     // 2. Intense neon crimson-rose core sphere
-    const crimsonGeo = new THREE.SphereGeometry(0.55, 32, 32);
+    const crimsonGeo = new THREE.SphereGeometry(0.68, 32, 32);
     const crimsonMat = new THREE.MeshBasicMaterial({
       color: 0xff1744,
       transparent: true,
-      opacity: isDark ? 0.85 : 0.75,
+      opacity: isDark ? 0.95 : 0.9,
       blending: THREE.AdditiveBlending,
     });
     const crimsonMesh = new THREE.Mesh(crimsonGeo, crimsonMat);
     coreGroup.add(crimsonMesh);
     disposables.push(crimsonGeo, crimsonMat);
 
-    // 3. Two soft radial glow THREE.Sprite aura halos
+    // 3. Multiple radial glow THREE.Sprite aura halos for immense radiance
     const spriteMat1 = new THREE.SpriteMaterial({
       map: coreGlowTexture,
       color: 0xff1744,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.98,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -189,19 +190,31 @@ export default function HolographicBrain({
       map: coreGlowTexture,
       color: 0xffe4e6,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.85,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    disposables.push(spriteMat1, spriteMat2);
+    const spriteMat3 = new THREE.SpriteMaterial({
+      map: coreGlowTexture,
+      color: isDark ? 0x22d3ee : 0x059669,
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    disposables.push(spriteMat1, spriteMat2, spriteMat3);
 
     const coreSprite1 = new THREE.Sprite(spriteMat1);
-    coreSprite1.scale.set(2.2, 2.2, 1);
+    coreSprite1.scale.set(3.2, 3.2, 1);
     coreGroup.add(coreSprite1);
 
     const coreSprite2 = new THREE.Sprite(spriteMat2);
-    coreSprite2.scale.set(3.8, 3.8, 1);
+    coreSprite2.scale.set(5.2, 5.2, 1);
     coreGroup.add(coreSprite2);
+
+    const coreSprite3 = new THREE.Sprite(spriteMat3);
+    coreSprite3.scale.set(6.8, 6.8, 1);
+    coreGroup.add(coreSprite3);
 
     // ─── 2. Glowing Synaptic Constellation Lines ────────────────────────────
     const lineVertices: number[] = [];
@@ -231,7 +244,7 @@ export default function HolographicBrain({
     const lineMat = new THREE.LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: isDark ? 0.7 : 0.62,
+      opacity: isDark ? 0.88 : 0.82,
       blending: THREE.AdditiveBlending,
     });
     brainGroup.add(new THREE.LineSegments(lineGeom, lineMat));
@@ -505,10 +518,11 @@ export default function HolographicBrain({
       dashOrbit2.rotation.z -= 0.0035;
 
       // Rhythmic energy pulse animation for the ultra-shining central core & halos
-      const corePulse = 1.0 + 0.18 * Math.sin(time * 3.5);
+      const corePulse = 1.0 + 0.24 * Math.sin(time * 4.0);
       coreGroup.scale.set(corePulse, corePulse, corePulse);
-      coreSprite1.material.opacity = 0.75 + 0.25 * Math.sin(time * 4.0);
-      coreSprite2.material.opacity = 0.5 + 0.25 * Math.cos(time * 3.0);
+      coreSprite1.material.opacity = 0.8 + 0.2 * Math.sin(time * 5.0);
+      coreSprite2.material.opacity = 0.6 + 0.3 * Math.cos(time * 4.0);
+      coreSprite3.material.opacity = 0.4 + 0.3 * Math.sin(time * 3.0);
 
       // Subtle holographic synaptic pulse & particle vibrancy
       lineMat.opacity = (isDark ? 0.55 : 0.48) + 0.2 * Math.sin(time * 2.5);
