@@ -66,6 +66,149 @@ function buildMessageParts(msg: ChatInputMessage): Part[] {
   return parts;
 }
 
+const GROQ_FALLBACK_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"] as const;
+
+function buildGroqMessages(
+  messages: ChatInputMessage[],
+  systemInstruction: string
+): Array<{ role: "system" | "user" | "assistant"; content: string }> {
+  const result: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+    { role: "system", content: systemInstruction },
+  ];
+  for (const m of messages) {
+    const content = (m.content || "").trim();
+    if (!content) continue;
+    result.push({
+      role: m.role === "assistant" ? "assistant" : "user",
+      content,
+    });
+  }
+  if (result.length === 1) {
+    result.push({ role: "user", content: "Hello" });
+  }
+  return result;
+}
+
+async function callGroqFallback(
+  messages: ChatInputMessage[],
+  systemInstruction: string
+): Promise<string | null> {
+  const groqKey = (process.env.GROQ_API_KEY || "").trim();
+  if (!groqKey) return null;
+
+  const groqMessages = buildGroqMessages(messages, systemInstruction);
+
+  for (const model of GROQ_FALLBACK_MODELS) {
+    try {
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${groqKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.65,
+          max_tokens: 2048,
+          messages: groqMessages,
+        }),
+        signal: AbortSignal.timeout(18000),
+      });
+
+      if (!res.ok) {
+        console.warn(`[callGroqFallback] ${model} returned HTTP ${res.status}`);
+        continue;
+      }
+
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const text = data?.choices?.[0]?.message?.content?.trim() || "";
+      if (text) return text;
+    } catch (err) {
+      console.warn(`[callGroqFallback] ${model} failed:`, err);
+    }
+  }
+
+  return null;
+}
+
+async function* streamGroqFallback(
+  messages: ChatInputMessage[],
+  systemInstruction: string
+): AsyncGenerator<string> {
+  const groqKey = (process.env.GROQ_API_KEY || "").trim();
+  if (!groqKey) return;
+
+  const groqMessages = buildGroqMessages(messages, systemInstruction);
+
+  for (const model of GROQ_FALLBACK_MODELS) {
+    let emittedAny = false;
+    try {
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${groqKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.65,
+          max_tokens: 2048,
+          stream: true,
+          messages: groqMessages,
+        }),
+        signal: AbortSignal.timeout(20000),
+      });
+
+      if (!res.ok || !res.body) {
+        console.warn(`[streamGroqFallback] ${model} returned HTTP ${res.status}`);
+        continue;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr || jsonStr === "[DONE]") continue;
+
+          try {
+            const parsed = JSON.parse(jsonStr) as {
+              choices?: Array<{ delta?: { content?: string } }>;
+            };
+            const delta = parsed?.choices?.[0]?.delta?.content || "";
+            if (delta) {
+              emittedAny = true;
+              yield delta;
+            }
+          } catch {
+            // ignore partial SSE JSON lines
+          }
+        }
+      }
+
+      if (emittedAny) {
+        return;
+      }
+    } catch (err) {
+      console.warn(`[streamGroqFallback] ${model} failed:`, err);
+      if (emittedAny) return;
+    }
+  }
+}
+
 export async function chatWithGemini(
   messages: ChatInputMessage[],
   systemPrompt?: string,
@@ -73,8 +216,21 @@ export async function chatWithGemini(
   enableGrounding?: boolean
 ): Promise<string> {
   const apiKey = customApiKey || process.env.GEMINI_API_KEY;
+  const hasAnyImage = messages.some((m) => Boolean(m.imageData));
+  const timeoutMs = hasAnyImage ? 18000 : 14000;
+
+  const trimmedSystem = (systemPrompt || "").trim();
+  const effectiveSystemInstruction = trimmedSystem
+    ? trimmedSystem.includes("Sovereign AI") && trimmedSystem.includes("Sohib")
+      ? trimmedSystem
+      : `${SOVEREIGN_IDENTITY_INSTRUCTION}\n\n${trimmedSystem}`
+    : getDefaultSystemPrompt();
 
   if (!apiKey || apiKey === "your_gemini_api_key_here") {
+    if (!hasAnyImage) {
+      const groqReply = await callGroqFallback(messages, effectiveSystemInstruction);
+      if (groqReply) return groqReply;
+    }
     const lastMsg = messages[messages.length - 1]?.content || "";
     return (
       "⚠️ **Gemini API Key missing!**\n\nPlease add your Google AI Studio API key in Platform Settings or in `.env.local` (`GEMINI_API_KEY=AQ...` or `AIza...`).\n\n*Your prompt:* \"" +
@@ -90,16 +246,6 @@ export async function chatWithGemini(
     "gemini-3.8-flash",
     "gemini-flash-latest",
   ].filter(Boolean) as string[];
-
-  const hasAnyImage = messages.some((m) => Boolean(m.imageData));
-  const timeoutMs = hasAnyImage ? 18000 : 14000;
-
-  const trimmedSystem = (systemPrompt || "").trim();
-  const effectiveSystemInstruction = trimmedSystem
-    ? trimmedSystem.includes("Sovereign AI") && trimmedSystem.includes("Sohib")
-      ? trimmedSystem
-      : `${SOVEREIGN_IDENTITY_INSTRUCTION}\n\n${trimmedSystem}`
-    : getDefaultSystemPrompt();
 
   const genAI = new GoogleGenerativeAI(apiKey);
   let lastError: unknown = null;
@@ -140,6 +286,13 @@ export async function chatWithGemini(
   console.error("All Gemini models failed or timed out:", lastError);
   const lastMsg = messages[messages.length - 1]?.content || "";
 
+  if (!hasAnyImage) {
+    const groqReply = await callGroqFallback(messages, effectiveSystemInstruction);
+    if (groqReply) {
+      return groqReply;
+    }
+  }
+
   if (hasAnyImage) {
     return "⚠️ **Vision Analysis Notice:** Could not reach the Gemini Vision model within the timeout window. Please verify your Gemini API key/connection and try sending the screenshot again.";
   }
@@ -167,7 +320,19 @@ export async function* streamChatWithGemini(
   enableGrounding?: boolean
 ): AsyncGenerator<string> {
   const apiKey = (customApiKey || process.env.GEMINI_API_KEY || "").trim();
+  const hasAnyImage = messages.some((m) => Boolean(m.imageData));
+  const timeoutMs = hasAnyImage ? 20000 : 14000;
+  const effectiveSystemInstruction = buildEffectiveSystemInstruction(systemPrompt);
+
   if (!apiKey || apiKey === "your_gemini_api_key_here") {
+    if (!hasAnyImage) {
+      let emittedFromGroq = false;
+      for await (const groqChunk of streamGroqFallback(messages, effectiveSystemInstruction)) {
+        emittedFromGroq = true;
+        yield groqChunk;
+      }
+      if (emittedFromGroq) return;
+    }
     const lastMsg = messages[messages.length - 1]?.content || "";
     yield (
       "⚠️ **Gemini API Key missing!**\n\nPlease add your Google AI Studio API key in Platform Settings or in `.env.local` (`GEMINI_API_KEY=AQ...` or `AIza...`).\n\n*Your prompt:* \"" +
@@ -184,10 +349,6 @@ export async function* streamChatWithGemini(
     "gemini-3.8-flash",
     "gemini-flash-latest",
   ].filter(Boolean) as string[];
-
-  const hasAnyImage = messages.some((m) => Boolean(m.imageData));
-  const timeoutMs = hasAnyImage ? 20000 : 14000;
-  const effectiveSystemInstruction = buildEffectiveSystemInstruction(systemPrompt);
 
   const contents = messages.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
@@ -268,6 +429,17 @@ export async function* streamChatWithGemini(
     } catch (err) {
       console.warn(`[streamChatWithGemini] ${modelName} failed:`, err);
       if (emittedAny) return;
+    }
+  }
+
+  if (!hasAnyImage) {
+    let emittedFromGroq = false;
+    for await (const groqChunk of streamGroqFallback(messages, effectiveSystemInstruction)) {
+      emittedFromGroq = true;
+      yield groqChunk;
+    }
+    if (emittedFromGroq) {
+      return;
     }
   }
 
