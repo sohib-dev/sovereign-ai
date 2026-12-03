@@ -66,7 +66,88 @@ function buildMessageParts(msg: ChatInputMessage): Part[] {
   return parts;
 }
 
-const GROQ_FALLBACK_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"] as const;
+const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
+const GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models";
+const GROQ_DEFAULT_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"] as const;
+let cachedGroqModel: string | null = null;
+
+function sanitizeGroqLog(raw: string): string {
+  return (raw || "")
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
+    .replace(/\bgsk_[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+}
+
+async function readSanitizedErrorBody(res: Response): Promise<string> {
+  try {
+    const text = await res.text();
+    try {
+      const parsed = JSON.parse(text) as { error?: { message?: string }; message?: string };
+      const msg = parsed?.error?.message || parsed?.message || text;
+      return sanitizeGroqLog(msg);
+    } catch {
+      return sanitizeGroqLog(text);
+    }
+  } catch {
+    return "unreadable error body";
+  }
+}
+
+async function discoverActiveGroqModel(groqKey: string, excludeModels: Set<string>): Promise<string | null> {
+  try {
+    const res = await fetch(GROQ_MODELS_URL, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${groqKey}`,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!res.ok) {
+      const errMsg = await readSanitizedErrorBody(res);
+      console.warn(`[discoverActiveGroqModel] HTTP ${res.status}: ${errMsg}`);
+      return null;
+    }
+
+    const payload = (await res.json()) as {
+      data?: Array<{ id?: string; active?: boolean }>;
+    };
+    const candidates = (payload.data || [])
+      .filter((m) => {
+        const id = (m.id || "").trim();
+        if (!id || m.active === false || excludeModels.has(id)) return false;
+        return !/(whisper|audio|tts|guard|safeguard|embed|moderation)/i.test(id);
+      })
+      .map((m) => (m.id || "").trim());
+
+    if (candidates.length === 0) return null;
+
+    const preferred =
+      candidates.find((id) => /llama|qwen|gpt-oss|gemma|mixtral|deepseek/i.test(id)) ||
+      candidates[0];
+
+    cachedGroqModel = preferred;
+    return preferred;
+  } catch (err) {
+    console.warn(
+      "[discoverActiveGroqModel] failed:",
+      sanitizeGroqLog(err instanceof Error ? err.message : String(err))
+    );
+    return null;
+  }
+}
+
+function getInitialGroqCandidates(): string[] {
+  const list: string[] = [];
+  if (cachedGroqModel) list.push(cachedGroqModel);
+  for (const m of GROQ_DEFAULT_MODELS) {
+    if (!list.includes(m)) list.push(m);
+  }
+  return list;
+}
 
 function buildGroqMessages(
   messages: ChatInputMessage[],
@@ -97,10 +178,17 @@ async function callGroqFallback(
   if (!groqKey) return null;
 
   const groqMessages = buildGroqMessages(messages, systemInstruction);
+  const candidates = getInitialGroqCandidates();
+  const tried = new Set<string>();
+  let discoveredOnce = false;
 
-  for (const model of GROQ_FALLBACK_MODELS) {
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    if (tried.has(model)) continue;
+    tried.add(model);
+
     try {
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      const res = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -116,7 +204,18 @@ async function callGroqFallback(
       });
 
       if (!res.ok) {
-        console.warn(`[callGroqFallback] ${model} returned HTTP ${res.status}`);
+        const errMsg = await readSanitizedErrorBody(res);
+        console.warn(`[callGroqFallback] ${model} HTTP ${res.status}: ${errMsg}`);
+        if (res.status === 404) {
+          if (cachedGroqModel === model) cachedGroqModel = null;
+          if (!discoveredOnce) {
+            discoveredOnce = true;
+            const discovered = await discoverActiveGroqModel(groqKey, tried);
+            if (discovered && !candidates.includes(discovered)) {
+              candidates.push(discovered);
+            }
+          }
+        }
         continue;
       }
 
@@ -124,9 +223,15 @@ async function callGroqFallback(
         choices?: Array<{ message?: { content?: string } }>;
       };
       const text = data?.choices?.[0]?.message?.content?.trim() || "";
-      if (text) return text;
+      if (text) {
+        cachedGroqModel = model;
+        return text;
+      }
     } catch (err) {
-      console.warn(`[callGroqFallback] ${model} failed:`, err);
+      console.warn(
+        `[callGroqFallback] ${model} failed:`,
+        sanitizeGroqLog(err instanceof Error ? err.message : String(err))
+      );
     }
   }
 
@@ -141,11 +246,18 @@ async function* streamGroqFallback(
   if (!groqKey) return;
 
   const groqMessages = buildGroqMessages(messages, systemInstruction);
+  const candidates = getInitialGroqCandidates();
+  const tried = new Set<string>();
+  let discoveredOnce = false;
 
-  for (const model of GROQ_FALLBACK_MODELS) {
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    if (tried.has(model)) continue;
+    tried.add(model);
+
     let emittedAny = false;
     try {
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      const res = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -162,10 +274,22 @@ async function* streamGroqFallback(
       });
 
       if (!res.ok || !res.body) {
-        console.warn(`[streamGroqFallback] ${model} returned HTTP ${res.status}`);
+        const errMsg = await readSanitizedErrorBody(res);
+        console.warn(`[streamGroqFallback] ${model} HTTP ${res.status}: ${errMsg}`);
+        if (res.status === 404) {
+          if (cachedGroqModel === model) cachedGroqModel = null;
+          if (!discoveredOnce) {
+            discoveredOnce = true;
+            const discovered = await discoverActiveGroqModel(groqKey, tried);
+            if (discovered && !candidates.includes(discovered)) {
+              candidates.push(discovered);
+            }
+          }
+        }
         continue;
       }
 
+      cachedGroqModel = model;
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -203,7 +327,10 @@ async function* streamGroqFallback(
         return;
       }
     } catch (err) {
-      console.warn(`[streamGroqFallback] ${model} failed:`, err);
+      console.warn(
+        `[streamGroqFallback] ${model} failed:`,
+        sanitizeGroqLog(err instanceof Error ? err.message : String(err))
+      );
       if (emittedAny) return;
     }
   }
