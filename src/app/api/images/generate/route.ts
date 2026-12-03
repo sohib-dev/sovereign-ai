@@ -5,8 +5,13 @@
 // ============================================
 
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import {
+  requireAuthenticatedUser,
+  checkRateLimit,
+  validateInputLength,
+  sanitizeApiError,
+  MAX_PROMPT_CHARS,
+} from "@/lib/security";
 import { generateVisualArtwork } from "@/lib/ai/image-generator";
 import { saveGeneratedImageToSupabase } from "@/lib/supabaseImages";
 import type { ApiResponse } from "@/types";
@@ -16,6 +21,12 @@ export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthenticatedUser();
+    if (!auth.ok) return auth.response;
+
+    const rateLimited = checkRateLimit(request, "images", auth.user.email);
+    if (rateLimited) return rateLimited;
+
     const body = await request.json();
     const { prompt, style, size, apiKey } = body as {
       prompt?: string;
@@ -34,6 +45,9 @@ export async function POST(request: Request) {
       );
     }
 
+    const lengthError = validateInputLength(prompt.trim(), MAX_PROMPT_CHARS, "Prompt");
+    if (lengthError) return lengthError;
+
     const hfToken = request.headers.get("x-hf-token") || undefined;
     const geminiApiKey =
       request.headers.get("x-gemini-key") ||
@@ -51,8 +65,7 @@ export async function POST(request: Request) {
       cloudflareApiToken,
     });
 
-    const session = await getServerSession(authOptions).catch(() => null);
-    const userEmail = session?.user?.email || null;
+    const userEmail = auth.user.email;
 
     const savedRecord = !result.isFallback
       ? await saveGeneratedImageToSupabase({
@@ -75,8 +88,7 @@ export async function POST(request: Request) {
     );
   } catch (error) {
     console.error("[POST /api/images/generate] Error:", error);
-    const errorMessage =
-      error instanceof Error ? error.message : "Failed to synthesize visual artwork.";
+    const errorMessage = sanitizeApiError(error, "Failed to synthesize visual artwork.");
 
     return NextResponse.json(
       {

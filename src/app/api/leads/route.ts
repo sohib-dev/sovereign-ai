@@ -7,6 +7,12 @@
 
 import { NextResponse } from "next/server";
 import { chatWithGemini } from "@/lib/ai/gemini";
+import {
+  requireAuthenticatedUser,
+  checkRateLimit,
+  validateInputLength,
+  MAX_PROMPT_CHARS,
+} from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -298,6 +304,12 @@ Output ONLY raw JSON with an array of objects having keys: name, address, rating
 
 export async function POST(req: Request) {
   try {
+    const auth = await requireAuthenticatedUser();
+    if (!auth.ok) return auth.response;
+
+    const rateLimited = checkRateLimit(req, "leads", auth.user.email);
+    if (rateLimited) return rateLimited;
+
     const body = (await req.json()) as {
       businessType?: string;
       location?: string;
@@ -307,6 +319,12 @@ export async function POST(req: Request) {
 
     const businessType = (body.businessType || "Cafe").trim();
     const location = (body.location || "Jamnagar, Gujarat").trim();
+    const lengthError = validateInputLength(
+      `${businessType} ${location}`,
+      MAX_PROMPT_CHARS,
+      "Lead query"
+    );
+    if (lengthError) return lengthError;
     const excludeNames = Array.isArray(body.excludeNames) ? body.excludeNames : [];
     const refreshSeed = body.refreshSeed || Date.now();
 

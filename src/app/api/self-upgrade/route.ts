@@ -1,13 +1,22 @@
 // ============================================
-// Autonomous "Mini-Antigravity" Multi-File Self-Upgrade API
+// Self-Upgrade Studio API
 // POST /api/self-upgrade
-// - Repo Tree Scanner + Multi-File Planner
-// - Token-saving SEARCH/REPLACE & CREATE_FILE Engine
-// - Atomic Multi-File GitHub Commit (Git Data API)
-// - Free Model Fallback Chain: Gemini (3.8-flash -> 3.5-flash-lite, multi-key rotation) -> Groq -> OpenRouter
+// - action: "list_files" -> GitHub Git Trees API (recursive=1), filtered to editable code files
+// - action: "preview"    -> Fetch 1-3 selected files (+ SHA), LLM strict JSON { summary, edits },
+//                           reject lazy truncation, apply & verify patches in memory
+// - action: "create_pr"  -> Create branch self-upgrade-<timestamp> from default branch (main),
+//                           commit UTF-8 base64 files with latest SHA, open GitHub PR targeting main
 // ============================================
 
 import { NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
+import {
+  checkRateLimit,
+  validateInputLength,
+  sanitizeApiError,
+  MAX_CODE_PAYLOAD_CHARS,
+} from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -21,20 +30,225 @@ export interface PatchHunk {
   replace: string;
 }
 
-export type UpgradeOperation =
-  | { type: "patch"; path: string; patches: PatchHunk[] }
-  | { type: "create"; path: string; content: string };
+export interface RawLLMEdit {
+  file?: string;
+  find?: string;
+  replace?: string;
+}
 
 export interface PreparedFileChange {
   path: string;
-  type: "patch" | "create";
+  sha: string;
+  type: "patch";
   originalCode: string;
   upgradedCode: string;
-  patches?: PatchHunk[];
-  patchErrors?: string[];
+  patches: PatchHunk[];
 }
 
-// ─── Free Coding LLM Fallback Chain ──────────────────────────────────────────
+// ─── Editable File Filtering ─────────────────────────────────────────────────
+const IGNORED_PATH_SEGMENTS = [
+  "node_modules/",
+  ".next/",
+  ".git/",
+  ".vercel/",
+  "dist/",
+  "build/",
+  "coverage/",
+  "out/",
+];
+
+const IGNORED_EXACT_FILES = new Set([
+  "package-lock.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+  "bun.lockb",
+  "tsconfig.tsbuildinfo",
+]);
+
+const IGNORED_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".svg",
+  ".ico",
+  ".bmp",
+  ".tiff",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".eot",
+  ".otf",
+  ".mp3",
+  ".mp4",
+  ".wav",
+  ".ogg",
+  ".webm",
+  ".pdf",
+  ".zip",
+  ".tar",
+  ".gz",
+  ".map",
+  ".lock",
+]);
+
+const ALLOWED_EXTENSIONS = new Set([
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".css",
+  ".scss",
+  ".json",
+  ".md",
+  ".sql",
+  ".prisma",
+  ".html",
+  ".yml",
+  ".yaml",
+]);
+
+const PROTECTED_FOLDER_NAMES = new Set(["auth", "supabase", "self-upgrade"]);
+
+function isProtectedRepoPath(filePath: string): boolean {
+  const norm = filePath.trim().replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+  if (!norm || norm.includes("..")) return true;
+
+  const segments = norm.split("/").filter(Boolean);
+  const baseName = segments[segments.length - 1] || "";
+
+  // Protected root/config/secret files
+  if (
+    baseName.startsWith(".env") ||
+    baseName === "package.json" ||
+    baseName === "package-lock.json" ||
+    baseName.startsWith("next.config.") ||
+    baseName.startsWith("middleware.")
+  ) {
+    return true;
+  }
+
+  // Any file inside auth, supabase, or self-upgrade folders
+  if (segments.some((seg) => PROTECTED_FOLDER_NAMES.has(seg))) {
+    return true;
+  }
+
+  return false;
+}
+
+function sanitizeErrorMessage(raw: string): string {
+  let msg = (raw || "").split(/\r?\n/)[0].trim();
+  // Strip stack-trace markers if any
+  msg = msg.replace(/\s+at\s+\S+\s*\([^)]+\)/g, "");
+  // Redact common API keys / tokens / bearer headers
+  msg = msg
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
+    .replace(/([?&]key=)[^&\s]+/gi, "$1[REDACTED]")
+    .replace(/\b(ghp|gho|ghu|ghs|ghr|github_pat|AIza|gsk|sk|vcp)_[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_TOKEN]");
+
+  if (!msg) return "An unexpected error occurred.";
+  return msg.slice(0, 240);
+}
+
+function isEditableRepoFile(filePath: string): boolean {
+  const normalized = filePath.trim();
+  if (!normalized || isProtectedRepoPath(normalized)) return false;
+
+  const lower = normalized.toLowerCase();
+  if (IGNORED_PATH_SEGMENTS.some((seg) => lower.includes(seg))) return false;
+
+  const baseName = lower.split("/").pop() || "";
+  if (IGNORED_EXACT_FILES.has(baseName)) return false;
+
+  const dotIdx = baseName.lastIndexOf(".");
+  const ext = dotIdx !== -1 ? baseName.slice(dotIdx) : "";
+  if (ext && IGNORED_EXTENSIONS.has(ext)) return false;
+  if (ext && ALLOWED_EXTENSIONS.has(ext)) return true;
+
+  return false;
+}
+
+// ─── GitHub Error Formatter ──────────────────────────────────────────────────
+async function formatGitHubError(res: Response, context: string): Promise<string> {
+  let apiMessage = "";
+  try {
+    const data = (await res.json()) as { message?: string; errors?: Array<{ message?: string }> };
+    apiMessage = data?.message || "";
+    if (Array.isArray(data?.errors) && data.errors.length > 0) {
+      const extra = data.errors.map((e) => e.message).filter(Boolean).join("; ");
+      if (extra) apiMessage = `${apiMessage} (${extra})`;
+    }
+  } catch {
+    apiMessage = await res.text().catch(() => "");
+  }
+
+  const remaining = res.headers.get("x-ratelimit-remaining");
+  const reset = res.headers.get("x-ratelimit-reset");
+
+  if (res.status === 401) {
+    return `${context}: GitHub authentication failed (401).`;
+  }
+  if (res.status === 403) {
+    if (remaining === "0" && reset) {
+      const resetDate = new Date(Number(reset) * 1000).toLocaleTimeString();
+      return `${context}: GitHub API rate limit exceeded (403). Resets at ${resetDate}.`;
+    }
+    return sanitizeErrorMessage(
+      `${context}: GitHub permission denied (403). Ensure your token has Contents and Pull Requests read/write permissions. ${apiMessage}`
+    );
+  }
+  if (res.status === 404) {
+    return sanitizeErrorMessage(
+      `${context}: Repository, branch, or file not found on GitHub (404). ${apiMessage}`
+    );
+  }
+  if (res.status === 422) {
+    return sanitizeErrorMessage(
+      `${context}: GitHub validation error (422): ${apiMessage || "Invalid branch, SHA, or PR payload."}`
+    );
+  }
+  return sanitizeErrorMessage(
+    `${context}: GitHub API error (${res.status}): ${apiMessage || "Unknown error."}`
+  );
+}
+
+// ─── Lazy Truncation Detector ────────────────────────────────────────────────
+const TRUNCATION_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
+  {
+    pattern: /\/\/\s*\.\.\.\s*(rest|remaining|existing|more|unchanged|omitted)/i,
+    reason: "Contains '// ...rest of code' truncation placeholder",
+  },
+  {
+    pattern: /\/\*\s*\.\.\.\s*(rest|remaining|existing|more|unchanged|omitted)[\s\S]*?\*\//i,
+    reason: "Contains '/* ...rest of code */' truncation placeholder",
+  },
+  {
+    pattern: /\{\s*\/\*\s*\.\.\.\s*(rest|remaining|existing|more|unchanged|omitted)[\s\S]*?\*\/\s*\}/i,
+    reason: "Contains JSX '{/* ...rest */}' truncation placeholder",
+  },
+  {
+    pattern: /^\s*\/\/\s*\.\.\.\s*$/m,
+    reason: "Contains standalone '// ...' placeholder line",
+  },
+  {
+    pattern: /^\s*\/\/\s*existing code\s*$/im,
+    reason: "Contains '// existing code' placeholder",
+  },
+];
+
+function detectLazyTruncation(snippet: string): string | null {
+  for (const { pattern, reason } of TRUNCATION_PATTERNS) {
+    if (pattern.test(snippet)) {
+      return reason;
+    }
+  }
+  return null;
+}
+
+// ─── Coding LLM Fallback Chain ───────────────────────────────────────────────
 async function callCodingLLM(
   systemPrompt: string,
   userPrompt: string
@@ -46,11 +260,17 @@ async function callCodingLLM(
   const groqKey = cleanEnv(process.env.GROQ_API_KEY);
   const openRouterKey = cleanEnv(process.env.OPENROUTER_API_KEY);
 
-  const geminiModels = ["gemini-3.8-flash", "gemini-3.5-flash-lite"];
+  const envModel = cleanEnv(process.env.GEMINI_MODEL);
+  const geminiModels = Array.from(
+    new Set([envModel, "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"].filter(Boolean))
+  );
+
+  const failureReasons: string[] = [];
 
   if (geminiKeys.length > 0) {
     for (const model of geminiModels) {
-      for (const apiKey of geminiKeys) {
+      for (let kIdx = 0; kIdx < geminiKeys.length; kIdx++) {
+        const apiKey = geminiKeys[kIdx];
         try {
           const res = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
@@ -63,35 +283,49 @@ async function callCodingLLM(
                 systemInstruction: { parts: [{ text: systemPrompt }] },
                 contents: [{ role: "user", parts: [{ text: userPrompt }] }],
                 generationConfig: {
-                  temperature: 0.2,
-                  maxOutputTokens: 8192,
+                  temperature: 0.15,
+                  maxOutputTokens: 16384,
                   responseMimeType: "application/json",
                 },
               }),
-              signal: AbortSignal.timeout(25000),
+              signal: AbortSignal.timeout(40000),
             }
           );
 
           if (res.status === 429) {
-            // Rate-limited on this key; rotate to next key
+            failureReasons.push(`${model} (key #${kIdx + 1}): rate limited (429)`);
             continue;
           }
 
-          if (res.ok) {
-            const data = (await res.json()) as {
-              candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-            };
-            const text =
-              data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
-            if (text.trim()) {
-              return { text: text.trim(), modelUsed: `gemini:${model}` };
-            }
+          if (!res.ok) {
+            const errBody = await res.text().catch(() => "");
+            failureReasons.push(`${model}: HTTP ${res.status} ${errBody.slice(0, 120)}`);
+            continue;
           }
-        } catch {
-          // try next key / model in fallback chain
+
+          const data = (await res.json()) as {
+            candidates?: Array<{
+              finishReason?: string;
+              content?: { parts?: Array<{ text?: string }> };
+            }>;
+          };
+          const text =
+            data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
+          if (text.trim()) {
+            return { text: text.trim(), modelUsed: `gemini:${model}` };
+          }
+          failureReasons.push(
+            `${model}: empty response (finishReason: ${data?.candidates?.[0]?.finishReason || "unknown"})`
+          );
+        } catch (err) {
+          failureReasons.push(
+            `${model}: ${err instanceof Error ? err.message : "request failed"}`
+          );
         }
       }
     }
+  } else {
+    failureReasons.push("GEMINI_API_KEY is not configured");
   }
 
   if (groqKey) {
@@ -104,13 +338,15 @@ async function callCodingLLM(
         },
         body: JSON.stringify({
           model: "llama-3.3-70b-versatile",
-          temperature: 0.2,
+          temperature: 0.15,
+          max_tokens: 8192,
+          response_format: { type: "json_object" },
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
           ],
         }),
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(35000),
       });
       if (res.ok) {
         const data = (await res.json()) as {
@@ -118,9 +354,13 @@ async function callCodingLLM(
         };
         const text = data?.choices?.[0]?.message?.content || "";
         if (text.trim()) return { text: text.trim(), modelUsed: "groq:llama-3.3-70b" };
+        failureReasons.push("groq: empty response");
+      } else {
+        const errBody = await res.text().catch(() => "");
+        failureReasons.push(`groq: HTTP ${res.status} ${errBody.slice(0, 120)}`);
       }
-    } catch {
-      // fall through
+    } catch (err) {
+      failureReasons.push(`groq: ${err instanceof Error ? err.message : "request failed"}`);
     }
   }
 
@@ -134,13 +374,14 @@ async function callCodingLLM(
         },
         body: JSON.stringify({
           model: "qwen/qwen-2.5-coder-32b-instruct:free",
-          temperature: 0.2,
+          temperature: 0.15,
+          max_tokens: 8192,
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
           ],
         }),
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(35000),
       });
       if (res.ok) {
         const data = (await res.json()) as {
@@ -148,14 +389,20 @@ async function callCodingLLM(
         };
         const text = data?.choices?.[0]?.message?.content || "";
         if (text.trim()) return { text: text.trim(), modelUsed: "openrouter:qwen-coder-free" };
+        failureReasons.push("openrouter: empty response");
+      } else {
+        const errBody = await res.text().catch(() => "");
+        failureReasons.push(`openrouter: HTTP ${res.status} ${errBody.slice(0, 120)}`);
       }
-    } catch {
-      // fall through
+    } catch (err) {
+      failureReasons.push(`openrouter: ${err instanceof Error ? err.message : "request failed"}`);
     }
   }
 
   throw new Error(
-    "All free coding models (Gemini, Groq, OpenRouter) failed or hit rate limits. Please try again shortly."
+    sanitizeErrorMessage(
+      `All coding models failed: ${failureReasons.slice(0, 4).join(" | ")}`
+    )
   );
 }
 
@@ -169,7 +416,10 @@ function applyPatchesSafely(
 
   for (let i = 0; i < patches.length; i++) {
     const { search, replace } = patches[i];
-    if (!search) continue;
+    if (!search) {
+      errors.push(`Edit #${i + 1} has an empty 'find' snippet.`);
+      continue;
+    }
 
     // 1. Exact match
     if (content.includes(search)) {
@@ -213,45 +463,124 @@ function applyPatchesSafely(
       const after = contentLines.slice(matchedStart + searchLines.length);
       content = [...before, replace.replace(/\r\n/g, "\n"), ...after].join("\n");
     } else {
-      errors.push(`Patch #${i + 1} search block not found in file.`);
+      const preview = search.trim().split("\n")[0].slice(0, 70);
+      errors.push(`Edit #${i + 1} 'find' snippet did not match ("${preview}...")`);
     }
   }
 
   return { updated: content, errors };
 }
 
-function extractJsonObject(raw: string): string {
-  const cleaned = raw
+function stripCodeFencesAndExtractJson(raw: string): string {
+  const withoutFences = raw
     .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
+    .replace(/^```(?:json|JSON)?\s*\r?\n?/g, "")
+    .replace(/\r?\n?\s*```\s*$/g, "")
     .trim();
-  const first = cleaned.indexOf("{");
-  const last = cleaned.lastIndexOf("}");
+
+  const first = withoutFences.indexOf("{");
+  const last = withoutFences.lastIndexOf("}");
   if (first !== -1 && last > first) {
-    return cleaned.slice(first, last + 1);
+    return withoutFences.slice(first, last + 1);
   }
-  return cleaned;
+  return withoutFences;
+}
+
+async function verifyOwnerSession(): Promise<
+  | { ok: true; email: string }
+  | { ok: false; response: NextResponse }
+> {
+  const adminEmail = cleanEnv(process.env.ADMIN_EMAIL).toLowerCase();
+  if (!adminEmail) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { success: false, error: "Forbidden: Owner access is not configured." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  const session = await getServerSession(authOptions);
+  const userEmail = (session?.user?.email || "").trim().toLowerCase();
+
+  if (!userEmail) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { success: false, error: "Unauthorized: Please sign in to access Self-Upgrade." },
+        { status: 401 }
+      ),
+    };
+  }
+
+  if (userEmail !== adminEmail) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { success: false, error: "Forbidden: Owner account required." },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return { ok: true, email: userEmail };
+}
+
+export async function GET() {
+  try {
+    const ownerCheck = await verifyOwnerSession();
+    if (!ownerCheck.ok) {
+      return ownerCheck.response;
+    }
+
+    return NextResponse.json({
+      success: true,
+      authorized: true,
+      email: ownerCheck.email,
+    });
+  } catch (err) {
+    console.error("[GET /api/self-upgrade] Error:", err);
+    return NextResponse.json(
+      { success: false, error: "Failed to verify owner session." },
+      { status: 500 }
+    );
+  }
 }
 
 export async function POST(req: Request) {
   try {
+    const ownerCheck = await verifyOwnerSession();
+    if (!ownerCheck.ok) {
+      return ownerCheck.response;
+    }
+
+    const rateLimited = checkRateLimit(req, "self-upgrade", ownerCheck.email);
+    if (rateLimited) return rateLimited;
+
     const body = (await req.json()) as {
-      action?: "verify" | "preview" | "commit";
+      action?: "verify" | "list_files" | "preview" | "create_pr";
       adminSecret?: string;
+      selectedFiles?: string[];
       instruction?: string;
       buildErrorLog?: string;
-      hintFilePath?: string;
       summary?: string;
-      files?: Array<{ path: string; content: string }>;
+      files?: Array<{ path: string; content: string; sha?: string }>;
     };
 
     const expectedSecret = cleanEnv(process.env.ADMIN_SECRET);
     const providedSecret = (body.adminSecret || "").trim();
 
-    if (!expectedSecret || !providedSecret || providedSecret !== expectedSecret) {
+    if (!expectedSecret) {
       return NextResponse.json(
-        { success: false, error: "Unauthorized: Invalid or missing ADMIN_SECRET." },
+        { success: false, error: "Server configuration error: Admin access is not configured." },
+        { status: 500 }
+      );
+    }
+
+    if (!providedSecret || providedSecret !== expectedSecret) {
+      return NextResponse.json(
+        { success: false, error: "Unauthorized: Invalid admin access key." },
         { status: 401 }
       );
     }
@@ -263,13 +592,13 @@ export async function POST(req: Request) {
     const githubToken = cleanEnv(process.env.GITHUB_TOKEN);
     const githubOwner = cleanEnv(process.env.GITHUB_OWNER);
     const githubRepo = cleanEnv(process.env.GITHUB_REPO);
+    const defaultBranch = cleanEnv(process.env.GITHUB_BRANCH) || "main";
 
     if (!githubToken || !githubOwner || !githubRepo) {
       return NextResponse.json(
         {
           success: false,
-          error:
-            "GitHub integration is not configured. Set GITHUB_TOKEN, GITHUB_OWNER, and GITHUB_REPO in environment variables.",
+          error: "Server configuration error: GitHub repository integration is incomplete.",
         },
         { status: 500 }
       );
@@ -286,322 +615,450 @@ export async function POST(req: Request) {
       "Content-Type": "application/json",
     };
 
-    // ─── ACTION: PREVIEW (Autonomous Repo Scan + Multi-File Plan + Patch) ────
+    // ─── ACTION: LIST_FILES (GitHub Git Trees API recursive=1) ───────────────
+    if (body.action === "list_files") {
+      const treeRes = await fetch(
+        `${repoBase}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`,
+        {
+          method: "GET",
+          headers: githubHeaders,
+          cache: "no-store",
+        }
+      );
+
+      if (!treeRes.ok) {
+        const msg = await formatGitHubError(treeRes, "Repo tree load failed");
+        return NextResponse.json({ success: false, error: msg }, { status: treeRes.status });
+      }
+
+      const treeData = (await treeRes.json()) as {
+        truncated?: boolean;
+        tree?: Array<{ path?: string; type?: string }>;
+      };
+
+      const editableFiles = (treeData.tree || [])
+        .filter((item) => item.type === "blob" && item.path && isEditableRepoFile(item.path))
+        .map((item) => item.path as string)
+        .sort((a, b) => {
+          const aSrc = a.startsWith("src/") ? 0 : 1;
+          const bSrc = b.startsWith("src/") ? 0 : 1;
+          if (aSrc !== bSrc) return aSrc - bSrc;
+          return a.localeCompare(b);
+        });
+
+      return NextResponse.json({
+        success: true,
+        branch: defaultBranch,
+        truncated: Boolean(treeData.truncated),
+        files: editableFiles,
+      });
+    }
+
+    // ─── ACTION: PREVIEW (Step 1: Fetch 1-3 Selected Files + Strict JSON Plan & Diff) ───
     if (body.action === "preview") {
       const instruction = (body.instruction || "").trim();
       const buildErrorLog = (body.buildErrorLog || "").trim();
-      const hintFilePath = (body.hintFilePath || "").trim();
+      const selectedFiles = Array.isArray(body.selectedFiles)
+        ? Array.from(
+            new Set(
+              body.selectedFiles
+                .map((p) => (p || "").trim().replace(/^\/+/, ""))
+                .filter(Boolean)
+            )
+          )
+        : [];
 
-      if (!instruction && !buildErrorLog) {
+      if (selectedFiles.length === 0 || selectedFiles.length > 3) {
         return NextResponse.json(
-          { success: false, error: "Provide a feature request or paste a build error log." },
+          {
+            success: false,
+            error: "Select between 1 and 3 target files before running Plan & Diff.",
+          },
           { status: 400 }
         );
       }
 
-      const executionLogs: string[] = [];
-
-      // 1. Scan repository file tree
-      const treeRes = await fetch(`${repoBase}/git/trees/main?recursive=1`, {
-        method: "GET",
-        headers: githubHeaders,
-        cache: "no-store",
-      });
-
-      if (!treeRes.ok) {
-        const errText = await treeRes.text().catch(() => "");
+      const blockedSelected = selectedFiles.find((f) => isProtectedRepoPath(f));
+      if (blockedSelected) {
         return NextResponse.json(
-          { success: false, error: `GitHub tree scan failed (${treeRes.status}): ${errText.slice(0, 180)}` },
-          { status: treeRes.status }
+          {
+            success: false,
+            error: `Forbidden: '${blockedSelected}' is a protected file and cannot be read or modified.`,
+          },
+          { status: 403 }
         );
       }
 
-      const treeData = (await treeRes.json()) as {
-        tree?: Array<{ path?: string; type?: string }>;
-      };
-
-      const allFiles = (treeData.tree || [])
-        .filter(
-          (item) =>
-            item.type === "blob" &&
-            item.path &&
-            (item.path.startsWith("src/") || item.path === "package.json") &&
-            !item.path.includes("node_modules")
-        )
-        .map((item) => item.path as string);
-
-      executionLogs.push(`Scanned Repo: ${allFiles.length} source files indexed.`);
-
-      // 2. Ask AI to select 1–4 relevant existing files to inspect
-      const selectorPrompt = `User Request: ${instruction || "Fix the pasted build error cleanly."}
-${buildErrorLog ? `\nBuild Error Log:\n${buildErrorLog.slice(0, 2000)}` : ""}
-${hintFilePath ? `\nOptional File Hint: ${hintFilePath}` : ""}
-
-Repository Files:
-${allFiles.join("\n")}
-
-Select 1 to 4 existing files from the list above that MUST be read to implement this change or fix the error.
-Return ONLY raw JSON: { "filesToRead": ["src/..."] }`;
-
-      const selectRes = await callCodingLLM(
-        "You are a senior repository navigator. Output valid JSON only.",
-        selectorPrompt
-      );
-
-      let filesToRead: string[] = [];
-      try {
-        const parsed = JSON.parse(extractJsonObject(selectRes.text)) as {
-          filesToRead?: string[];
-        };
-        if (Array.isArray(parsed.filesToRead)) {
-          filesToRead = parsed.filesToRead
-            .filter((p) => allFiles.includes(p))
-            .slice(0, 4);
-        }
-      } catch {
-        // fallback to hintFilePath if provided
-      }
-      if (filesToRead.length === 0 && hintFilePath && allFiles.includes(hintFilePath)) {
-        filesToRead = [hintFilePath];
+      if (!instruction && !buildErrorLog) {
+        return NextResponse.json(
+          { success: false, error: "Provide an upgrade prompt or paste a build error log." },
+          { status: 400 }
+        );
       }
 
-      executionLogs.push(
-        `Reading Files (${filesToRead.length}): ${filesToRead.join(", ") || "none (creating new files)"}`
+      const payloadLengthErr = validateInputLength(
+        `${instruction}\n${buildErrorLog}`,
+        MAX_CODE_PAYLOAD_CHARS,
+        "Upgrade prompt and error log"
       );
+      if (payloadLengthErr) return payloadLengthErr;
 
-      // 3. Fetch contents of selected files from GitHub
+      const executionLogs: string[] = [
+        `Target files (${selectedFiles.length}): ${selectedFiles.join(", ")}`,
+      ];
+
+      // 1. Fetch exact content + SHA of the 1-3 selected files from GitHub
       const fileContents: Record<string, string> = {};
-      await Promise.all(
-        filesToRead.map(async (fPath) => {
-          const encodedPath = fPath.split("/").map(encodeURIComponent).join("/");
-          const fRes = await fetch(`${repoBase}/contents/${encodedPath}?ref=main`, {
+      const fileShas: Record<string, string> = {};
+
+      for (const fPath of selectedFiles) {
+        const encodedPath = fPath.split("/").map(encodeURIComponent).join("/");
+        const fRes = await fetch(
+          `${repoBase}/contents/${encodedPath}?ref=${encodeURIComponent(defaultBranch)}`,
+          {
             method: "GET",
             headers: githubHeaders,
             cache: "no-store",
-          });
-          if (fRes.ok) {
-            const fJson = (await fRes.json()) as { content?: string };
-            if (fJson.content) {
-              fileContents[fPath] = Buffer.from(
-                fJson.content.replace(/\n/g, ""),
-                "base64"
-              ).toString("utf8");
-            }
           }
-        })
-      );
+        );
 
-      // 4. Generate token-saving SEARCH/REPLACE patches & CREATE_FILE operations
-      const filesContext = Object.entries(fileContents)
-        .map(([p, code]) => `=== FILE: ${p} ===\n${code}`)
+        if (!fRes.ok) {
+          const msg = await formatGitHubError(fRes, `Failed to fetch '${fPath}'`);
+          return NextResponse.json({ success: false, error: msg }, { status: fRes.status });
+        }
+
+        const fJson = (await fRes.json()) as { content?: string; sha?: string; encoding?: string };
+        if (!fJson.content || !fJson.sha) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `GitHub did not return file content or SHA for '${fPath}'.`,
+            },
+            { status: 422 }
+          );
+        }
+
+        fileContents[fPath] = Buffer.from(
+          fJson.content.replace(/\n/g, ""),
+          "base64"
+        ).toString("utf-8");
+        fileShas[fPath] = fJson.sha;
+      }
+
+      executionLogs.push(`Fetched ${selectedFiles.length} file(s) & SHAs from '${defaultBranch}'.`);
+
+      // 2. Call LLM with ONLY the selected files and force strict JSON
+      const filesContext = selectedFiles
+        .map((p) => `=== FILE: ${p} ===\n${fileContents[p]}`)
         .join("\n\n");
 
-      const patchPrompt = `Implement the following upgrade cleanly without breaking TypeScript types or existing features.
+      const systemPrompt =
+        "You are a senior Next.js & TypeScript engineer. Return strictly valid JSON only (no markdown fences, no commentary).";
+
+      const patchPrompt = `Apply the requested change cleanly to the selected file(s) without breaking TypeScript types or existing functionality.
 
 USER REQUEST:
-${instruction || "Fix the pasted build error cleanly."}
-${buildErrorLog ? `\nBUILD ERROR LOG:\n${buildErrorLog.slice(0, 2500)}` : ""}
+${instruction || "Diagnose and fix the pasted build error cleanly."}
+${buildErrorLog ? `\nBUILD ERROR LOG:\n${buildErrorLog.slice(0, 3000)}` : ""}
 
-EXISTING FILE CONTENTS:
-${filesContext || "(No existing files selected — create new file(s) as needed.)"}
+SELECTED FILE CONTENTS:
+${filesContext}
 
-RULES:
-1. For existing files, ALWAYS use "patch" with exact SEARCH / REPLACE blocks (never rewrite the whole file).
-2. Copy the "search" string verbatim from the existing file content above, including enough surrounding lines to be unique.
-3. For brand-new files, use "create" with the complete file "content".
-4. Return ONLY valid JSON matching this exact shape:
+STRICT RULES:
+1. Only edit files from the SELECTED FILE CONTENTS above.
+2. Each "find" string MUST be copied verbatim from the file content above, with enough surrounding lines to be unique.
+3. NEVER use lazy truncation placeholders like "// ...rest of code", "/* ...rest */", or "// ...". Provide the complete replacement snippet for every edit block.
+4. Output ONLY raw JSON matching this exact schema:
 {
-  "plan": "Clear 1-2 sentence explanation of the architectural changes",
-  "summary": "short 4-8 word git commit summary",
-  "operations": [
-    {
-      "type": "patch",
-      "path": "src/...",
-      "patches": [{ "search": "exact existing snippet", "replace": "new snippet" }]
-    },
-    {
-      "type": "create",
-      "path": "src/...",
-      "content": "full new file code"
-    }
+  "summary": "short explanation of changes",
+  "edits": [
+    { "file": "path/to/file", "find": "exact existing snippet", "replace": "new snippet" }
   ]
 }`;
 
-      const patchRes = await callCodingLLM(
-        "You are Mini-Antigravity, an expert Next.js & TypeScript multi-file coding agent. Output valid JSON only.",
-        patchPrompt
-      );
+      const llmRes = await callCodingLLM(systemPrompt, patchPrompt);
+      executionLogs.push(`LLM responded via ${llmRes.modelUsed}.`);
 
-      const parsedPlan = JSON.parse(extractJsonObject(patchRes.text)) as {
-        plan?: string;
-        summary?: string;
-        operations?: UpgradeOperation[];
-      };
-
-      const operations = Array.isArray(parsedPlan.operations) ? parsedPlan.operations : [];
-      if (operations.length === 0) {
+      // 3. Strip markdown code fences & parse strict JSON
+      const cleanedJson = stripCodeFencesAndExtractJson(llmRes.text);
+      let parsed: { summary?: string; edits?: RawLLMEdit[] };
+      try {
+        parsed = JSON.parse(cleanedJson) as { summary?: string; edits?: RawLLMEdit[] };
+      } catch (err) {
+        const parseErr = err instanceof Error ? err.message : "Invalid JSON";
         return NextResponse.json(
-          { success: false, error: "AI returned zero file operations. Please refine your prompt." },
-          { status: 500 }
+          {
+            success: false,
+            error: `LLM returned invalid JSON (${parseErr}). Preview: ${cleanedJson.slice(0, 180)}`,
+          },
+          { status: 422 }
         );
       }
 
-      const modifiedFiles: PreparedFileChange[] = [];
-      for (const op of operations) {
-        const cleanPath = (op.path || "").trim().replace(/^\/+/, "");
-        if (!cleanPath) continue;
+      const rawEdits = Array.isArray(parsed.edits) ? parsed.edits : [];
+      if (rawEdits.length === 0) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Model returned zero edits. Try making your prompt more specific.",
+          },
+          { status: 422 }
+        );
+      }
 
-        if (op.type === "create") {
+      // 4. Validate edits (no unknown files, no lazy truncation) and group by file
+      const patchesByFile: Record<string, PatchHunk[]> = {};
+      for (let i = 0; i < rawEdits.length; i++) {
+        const edit = rawEdits[i];
+        const filePath = (edit.file || "").trim().replace(/^\/+/, "");
+        const find = typeof edit.find === "string" ? edit.find : "";
+        const replace = typeof edit.replace === "string" ? edit.replace : "";
+
+        if (!filePath || isProtectedRepoPath(filePath)) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Forbidden: Edit #${i + 1} targets '${filePath || "(empty)"}', which is protected.`,
+            },
+            { status: 403 }
+          );
+        }
+
+        if (!selectedFiles.includes(filePath)) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Edit #${i + 1} targets '${filePath || "(empty)"}', which is not in your selected files (${selectedFiles.join(", ")}).`,
+            },
+            { status: 422 }
+          );
+        }
+
+        if (!find) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Edit #${i + 1} for '${filePath}' has an empty 'find' snippet.`,
+            },
+            { status: 422 }
+          );
+        }
+
+        const truncationReason = detectLazyTruncation(replace) || detectLazyTruncation(find);
+        if (truncationReason) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: `Rejected edit #${i + 1} in '${filePath}': ${truncationReason}.`,
+            },
+            { status: 422 }
+          );
+        }
+
+        if (!patchesByFile[filePath]) {
+          patchesByFile[filePath] = [];
+        }
+        patchesByFile[filePath].push({ search: find, replace });
+      }
+
+      // 5. Apply patches in memory and verify EVERY 'find' block matches cleanly
+      const modifiedFiles: PreparedFileChange[] = [];
+      const allPatchErrors: string[] = [];
+
+      for (const [filePath, patches] of Object.entries(patchesByFile)) {
+        const orig = fileContents[filePath];
+        const { updated, errors } = applyPatchesSafely(orig, patches);
+        if (errors.length > 0) {
+          errors.forEach((e) => allPatchErrors.push(`${filePath}: ${e}`));
+        } else {
           modifiedFiles.push({
-            path: cleanPath,
-            type: "create",
-            originalCode: "",
-            upgradedCode: op.content || "",
-          });
-        } else if (op.type === "patch") {
-          const orig = fileContents[cleanPath] || "";
-          const { updated, errors } = applyPatchesSafely(orig, op.patches || []);
-          modifiedFiles.push({
-            path: cleanPath,
+            path: filePath,
+            sha: fileShas[filePath],
             type: "patch",
             originalCode: orig,
             upgradedCode: updated,
-            patches: op.patches || [],
-            patchErrors: errors.length > 0 ? errors : undefined,
+            patches,
           });
         }
       }
 
+      if (allPatchErrors.length > 0) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Patch matching failed — no files were modified. ${allPatchErrors.join(" | ")}`,
+          },
+          { status: 422 }
+        );
+      }
+
       executionLogs.push(
-        `Applying Patches (${patchRes.modelUsed}): ${modifiedFiles.length} file(s) staged.`
+        `Verified ${rawEdits.length} edit(s) across ${modifiedFiles.length} file(s). Ready for PR.`
       );
 
       return NextResponse.json({
         success: true,
-        plan: parsedPlan.plan || instruction,
-        summary: parsedPlan.summary || "multi-file self-upgrade",
-        modelUsed: patchRes.modelUsed,
+        summary: (parsed.summary || instruction).trim(),
+        modelUsed: llmRes.modelUsed,
         executionLogs,
         modifiedFiles,
       });
     }
 
-    // ─── ACTION: COMMIT (Atomic Multi-File GitHub Commit via Git Data API) ───
-    if (body.action === "commit") {
+    // ─── ACTION: CREATE_PR (Step 2: Branch -> UTF-8 Commit -> Open PR to main) ───
+    if (body.action === "create_pr") {
       const files = Array.isArray(body.files) ? body.files : [];
-      const shortSummary = (body.summary || "multi-file self-upgrade").trim().slice(0, 72);
+      const shortSummary = (body.summary || "self-upgrade changes")
+        .replace(/[\r\n]+/g, " ")
+        .trim()
+        .slice(0, 72);
 
       if (files.length === 0) {
         return NextResponse.json(
-          { success: false, error: "No files provided to commit." },
+          { success: false, error: "No patched files provided to create a Pull Request." },
           { status: 400 }
         );
       }
 
-      // 1. Get current main ref
-      const refRes = await fetch(`${repoBase}/git/ref/heads/main`, {
-        method: "GET",
-        headers: githubHeaders,
-        cache: "no-store",
-      });
+      const blockedCommitFile = files.find((f) => isProtectedRepoPath(f.path || ""));
+      if (blockedCommitFile) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Forbidden: '${blockedCommitFile.path}' is a protected file and cannot be modified.`,
+          },
+          { status: 403 }
+        );
+      }
+
+      // a) Get base branch SHA and create new branch self-upgrade-<timestamp>
+      const refRes = await fetch(
+        `${repoBase}/git/ref/heads/${encodeURIComponent(defaultBranch)}`,
+        {
+          method: "GET",
+          headers: githubHeaders,
+          cache: "no-store",
+        }
+      );
       if (!refRes.ok) {
-        throw new Error(`Failed to fetch main branch ref (${refRes.status})`);
+        const msg = await formatGitHubError(refRes, `Failed to read '${defaultBranch}' branch`);
+        return NextResponse.json({ success: false, error: msg }, { status: refRes.status });
       }
       const refJson = (await refRes.json()) as { object?: { sha?: string } };
-      const baseCommitSha = refJson.object?.sha || "";
-
-      // 2. Get base tree SHA
-      const commitRes = await fetch(`${repoBase}/git/commits/${baseCommitSha}`, {
-        method: "GET",
-        headers: githubHeaders,
-        cache: "no-store",
-      });
-      if (!commitRes.ok) {
-        throw new Error(`Failed to fetch base commit (${commitRes.status})`);
+      const baseSha = refJson.object?.sha || "";
+      if (!baseSha) {
+        return NextResponse.json(
+          { success: false, error: `Could not resolve HEAD SHA for branch '${defaultBranch}'.` },
+          { status: 500 }
+        );
       }
-      const commitJson = (await commitRes.json()) as { tree?: { sha?: string } };
-      const baseTreeSha = commitJson.tree?.sha || "";
 
-      // 3. Create blobs for all modified/created files
-      const treeItems = await Promise.all(
-        files.map(async (file) => {
-          const blobRes = await fetch(`${repoBase}/git/blobs`, {
-            method: "POST",
-            headers: githubHeaders,
-            body: JSON.stringify({
-              content: Buffer.from(file.content, "utf8").toString("base64"),
-              encoding: "base64",
-            }),
-          });
-          if (!blobRes.ok) {
-            throw new Error(`Failed to create blob for ${file.path} (${blobRes.status})`);
+      const branchName = `self-upgrade-${Date.now()}`;
+      const createBranchRes = await fetch(`${repoBase}/git/refs`, {
+        method: "POST",
+        headers: githubHeaders,
+        body: JSON.stringify({
+          ref: `refs/heads/${branchName}`,
+          sha: baseSha,
+        }),
+      });
+      if (!createBranchRes.ok) {
+        const msg = await formatGitHubError(createBranchRes, `Failed to create branch '${branchName}'`);
+        return NextResponse.json(
+          { success: false, error: msg },
+          { status: createBranchRes.status }
+        );
+      }
+
+      // b) Commit patched files sequentially to the new branch with UTF-8 base64 + latest SHA
+      for (const file of files) {
+        const cleanPath = (file.path || "").trim().replace(/^\/+/, "");
+        if (!cleanPath) continue;
+
+        const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
+
+        // Resolve latest SHA on the new branch (or use passed SHA if valid)
+        let latestSha = (file.sha || "").trim();
+        if (!latestSha) {
+          const checkRes = await fetch(
+            `${repoBase}/contents/${encodedPath}?ref=${encodeURIComponent(branchName)}`,
+            {
+              method: "GET",
+              headers: githubHeaders,
+              cache: "no-store",
+            }
+          );
+          if (checkRes.ok) {
+            const checkJson = (await checkRes.json()) as { sha?: string };
+            latestSha = checkJson.sha || "";
           }
-          const blobJson = (await blobRes.json()) as { sha: string };
-          return {
-            path: file.path.replace(/^\/+/, ""),
-            mode: "100644",
-            type: "blob",
-            sha: blobJson.sha,
-          };
-        })
-      );
+        }
 
-      // 4. Create new tree
-      const newTreeRes = await fetch(`${repoBase}/git/trees`, {
+        const putRes = await fetch(`${repoBase}/contents/${encodedPath}`, {
+          method: "PUT",
+          headers: githubHeaders,
+          body: JSON.stringify({
+            message: `chore(self-upgrade): ${shortSummary}`,
+            content: Buffer.from(file.content, "utf-8").toString("base64"),
+            sha: latestSha || undefined,
+            branch: branchName,
+          }),
+        });
+
+        if (!putRes.ok) {
+          const msg = await formatGitHubError(putRes, `Failed to commit '${cleanPath}' to '${branchName}'`);
+          return NextResponse.json({ success: false, error: msg }, { status: putRes.status });
+        }
+      }
+
+      // c) Open Pull Request targeting main
+      const prBody = [
+        `### Self-Upgrade Summary`,
+        shortSummary,
+        "",
+        `### Modified Files (${files.length})`,
+        ...files.map((f) => `- \`${f.path}\``),
+        "",
+        `_Created via Sovereign AI Self-Upgrade Studio. Review the Vercel Preview deployment before merging into \`${defaultBranch}\`._`,
+      ].join("\n");
+
+      const prRes = await fetch(`${repoBase}/pulls`, {
         method: "POST",
         headers: githubHeaders,
         body: JSON.stringify({
-          base_tree: baseTreeSha,
-          tree: treeItems,
+          title: `Self-Upgrade: ${shortSummary}`,
+          head: branchName,
+          base: defaultBranch,
+          body: prBody,
         }),
       });
-      if (!newTreeRes.ok) {
-        throw new Error(`Failed to create Git tree (${newTreeRes.status})`);
-      }
-      const newTreeJson = (await newTreeRes.json()) as { sha: string };
 
-      // 5. Create atomic commit
-      const newCommitRes = await fetch(`${repoBase}/git/commits`, {
-        method: "POST",
-        headers: githubHeaders,
-        body: JSON.stringify({
-          message: `chore(self-upgrade): ${shortSummary}`,
-          tree: newTreeJson.sha,
-          parents: [baseCommitSha],
-        }),
-      });
-      if (!newCommitRes.ok) {
-        throw new Error(`Failed to create Git commit (${newCommitRes.status})`);
+      if (!prRes.ok) {
+        const msg = await formatGitHubError(prRes, "Failed to open GitHub Pull Request");
+        return NextResponse.json({ success: false, error: msg }, { status: prRes.status });
       }
-      const newCommitJson = (await newCommitRes.json()) as {
-        sha: string;
+
+      const prJson = (await prRes.json()) as {
         html_url?: string;
+        number?: number;
       };
-
-      // 6. Update refs/heads/main
-      const updateRefRes = await fetch(`${repoBase}/git/refs/heads/main`, {
-        method: "PATCH",
-        headers: githubHeaders,
-        body: JSON.stringify({
-          sha: newCommitJson.sha,
-        }),
-      });
-      if (!updateRefRes.ok) {
-        throw new Error(`Failed to update main branch ref (${updateRefRes.status})`);
-      }
 
       return NextResponse.json({
         success: true,
-        commitSha: newCommitJson.sha,
-        commitUrl:
-          newCommitJson.html_url ||
-          `https://github.com/${githubOwner}/${githubRepo}/commit/${newCommitJson.sha}`,
+        branchName,
+        prNumber: prJson.number,
+        prUrl:
+          prJson.html_url ||
+          `https://github.com/${githubOwner}/${githubRepo}/pulls`,
         filesCount: files.length,
       });
     }
 
     return NextResponse.json(
-      { success: false, error: "Invalid action. Use 'verify', 'preview', or 'commit'." },
+      {
+        success: false,
+        error: "Invalid action. Use 'verify', 'list_files', 'preview', or 'create_pr'.",
+      },
       { status: 400 }
     );
   } catch (err) {
@@ -609,7 +1066,7 @@ RULES:
     return NextResponse.json(
       {
         success: false,
-        error: err instanceof Error ? err.message : "Self-upgrade failed.",
+        error: sanitizeApiError(err, "Self-upgrade request failed."),
       },
       { status: 500 }
     );

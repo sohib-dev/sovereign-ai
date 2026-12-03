@@ -6,6 +6,12 @@
 
 import { NextResponse } from "next/server";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+import {
+  requireAuthenticatedUser,
+  checkRateLimit,
+  validateInputLength,
+  MAX_CODE_PAYLOAD_CHARS,
+} from "@/lib/security";
 
 const ALLOWED_VOICES = [
   "en-IN-NeerjaExpressiveNeural",
@@ -79,6 +85,12 @@ async function synthesizeEdgeAudio(
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthenticatedUser();
+    if (!auth.ok) return auth.response;
+
+    const rateLimited = checkRateLimit(request, "tts", auth.user.email);
+    if (rateLimited) return rateLimited;
+
     const body = await request.json();
     const { text, voice, rate, pitch } = body as {
       text?: string;
@@ -93,6 +105,9 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+
+    const lengthError = validateInputLength(text, MAX_CODE_PAYLOAD_CHARS, "TTS text");
+    if (lengthError) return lengthError;
 
     const spokenText = cleanTextForSpeech(text);
     if (!spokenText) {

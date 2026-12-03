@@ -4,8 +4,13 @@
 // ============================================
 
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import {
+  requireAuthenticatedUser,
+  checkRateLimit,
+  validateInputLength,
+  sanitizeApiError,
+  MAX_PROMPT_CHARS,
+} from "@/lib/security";
 import { generateWebsiteWithGemini } from "@/lib/ai/website-generator";
 import {
   assertSupabaseConfig,
@@ -18,6 +23,12 @@ export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthenticatedUser();
+    if (!auth.ok) return auth.response;
+
+    const rateLimited = checkRateLimit(request, "websites", auth.user.email);
+    if (rateLimited) return rateLimited;
+
     const body = await request.json();
     const { prompt, category, template, tier } = body as {
       prompt?: string;
@@ -36,6 +47,9 @@ export async function POST(request: Request) {
       );
     }
 
+    const lengthError = validateInputLength(prompt.trim(), MAX_PROMPT_CHARS, "Prompt");
+    if (lengthError) return lengthError;
+
     // Fail fast with clear instructions if Supabase env vars are missing
     assertSupabaseConfig();
 
@@ -45,8 +59,7 @@ export async function POST(request: Request) {
       request.headers.get("x-gemini-key") ||
       undefined;
 
-    const session = await getServerSession(authOptions).catch(() => null);
-    const userEmail = session?.user?.email || null;
+    const userEmail = auth.user.email;
 
     const generated = await generateWebsiteWithGemini({
       prompt: prompt.trim(),
@@ -85,8 +98,7 @@ export async function POST(request: Request) {
     );
   } catch (error) {
     console.error("[POST /api/websites/generate] Error:", error);
-    const errorMessage =
-      error instanceof Error ? error.message : "Failed to generate website.";
+    const errorMessage = sanitizeApiError(error, "Failed to generate website.");
 
     return NextResponse.json(
       {

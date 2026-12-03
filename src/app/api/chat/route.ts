@@ -5,8 +5,13 @@
 // ============================================
 
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import {
+  requireAuthenticatedUser,
+  checkRateLimit,
+  validateInputLength,
+  sanitizeApiError,
+  MAX_PROMPT_CHARS,
+} from "@/lib/security";
 import {
   chatWithGemini,
   streamChatWithGemini,
@@ -197,8 +202,14 @@ Return ONLY a concise updated bullet list of durable user facts/preferences (max
 
 export async function POST(request: Request) {
   try {
+    const auth = await requireAuthenticatedUser();
+    if (!auth.ok) return auth.response;
+
+    const rateLimited = checkRateLimit(request, "chat", auth.user.email);
+    if (rateLimited) return rateLimited;
+
     const body = await request.json();
-    const { messages, model, conversationId, userDeviceId, image, stream, autoAgentMode } = body as {
+    const { messages, model, conversationId, image, stream, autoAgentMode } = body as {
       messages: ChatInputMessage[];
       model?: string;
       conversationId?: string;
@@ -212,17 +223,8 @@ export async function POST(request: Request) {
       (request.headers.get("accept") || "").includes("text/event-stream");
 
     const byokKey = request.headers.get("x-gemini-api-key") || undefined;
-    let deviceId = request.headers.get("x-user-device-id") || userDeviceId || undefined;
-    let userEmail: string | null = null;
-    try {
-      const session = await getServerSession(authOptions);
-      if (session?.user?.email) {
-        userEmail = session.user.email;
-        deviceId = `user_${session.user.email.toLowerCase().replace(/[^a-z0-9_-]/g, "_")}`;
-      }
-    } catch {
-      // fallback to deviceId
-    }
+    const userEmail = auth.user.email;
+    const deviceId = auth.user.scopeKey;
 
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return NextResponse.json(
@@ -251,6 +253,10 @@ export async function POST(request: Request) {
     const userPrompt =
       (lastUserMsg?.content || "").trim() ||
       (hasAttachedImage ? "Analyze this image and answer any questions." : "");
+
+    const lengthError = validateInputLength(userPrompt, MAX_PROMPT_CHARS, "Message");
+    if (lengthError) return lengthError;
+
     const targetConvId = conversationId || "default-session";
 
     // 🤖 Auto-Agent Mode (Multi-Step Autonomous Execution Loop, max 4 steps)
@@ -944,8 +950,7 @@ User Goal: ${userPrompt}`;
     );
   } catch (error) {
     console.error("[POST /api/chat] Error:", error);
-    const errorMessage =
-      error instanceof Error ? error.message : "Internal server error";
+    const errorMessage = sanitizeApiError(error, "Internal server error");
 
     return NextResponse.json(
       {

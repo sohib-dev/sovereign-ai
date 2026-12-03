@@ -1044,7 +1044,7 @@ export default function WebsitesPage() {
             srcDoc={fullPreviewDoc}
             title="Website Live Sandbox"
             className="w-full flex-1 min-h-[500px] border-none bg-black"
-            sandbox="allow-scripts"
+            sandbox="allow-scripts allow-forms"
           />
         </div>
       </div>

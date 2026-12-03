@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useSession, signIn } from "next-auth/react";
 import {
   Lock,
   Unlock,
   Sparkles,
-  Rocket,
+  GitPullRequest,
   Loader2,
   ExternalLink,
   Code2,
@@ -17,26 +18,26 @@ import {
   ChevronUp,
   AlertTriangle,
   Cpu,
+  RefreshCw,
+  Search,
+  X,
+  Check,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useAppStore } from "@/lib/store";
 import type { PreparedFileChange } from "@/app/api/self-upgrade/route";
 
-const PRESET_FILES = [
-  "",
-  "src/app/page.tsx",
-  "src/components/ChatInterface.tsx",
-  "src/app/api/chat/route.ts",
-  "src/components/TermsModal.tsx",
-  "src/app/websites/page.tsx",
-  "src/app/whatsapp/page.tsx",
-];
-
 const SESSION_KEY = "sovereign_admin_secret";
+const MAX_TARGET_FILES = 3;
 
 export default function SelfUpgradePage() {
   const { themeMode } = useAppStore();
+  const { data: session, status: authStatus } = useSession();
   const isDark = themeMode === "dark";
+
+  // Owner-Only Lock state (verified against process.env.ADMIN_EMAIL on backend)
+  const [ownerStatus, setOwnerStatus] = useState<"checking" | "authorized" | "forbidden">("checking");
+  const [ownerError, setOwnerError] = useState<string | null>(null);
 
   // Admin Lock state
   const [adminSecret, setAdminSecret] = useState("");
@@ -44,26 +45,33 @@ export default function SelfUpgradePage() {
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [verifying, setVerifying] = useState(false);
 
-  // Mini-Antigravity Agent state
-  const [hintFilePath, setHintFilePath] = useState("");
+  // Target File Picker state (GitHub Git Trees API)
+  const [repoFiles, setRepoFiles] = useState<string[]>([]);
+  const [repoBranch, setRepoBranch] = useState("main");
+  const [loadingFiles, setLoadingFiles] = useState(false);
+  const [fileSearch, setFileSearch] = useState("");
+  const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
+
+  // 2-Step Upgrade state
   const [instruction, setInstruction] = useState("");
   const [buildErrorLog, setBuildErrorLog] = useState("");
   const [isPreviewing, setIsPreviewing] = useState(false);
-  const [isCommitting, setIsCommitting] = useState(false);
+  const [isCreatingPr, setIsCreatingPr] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [stepPhase, setStepPhase] = useState<
-    "idle" | "scanning" | "reading" | "patching" | "ready" | "pushed"
+    "idle" | "fetching" | "planning" | "ready" | "pr_opened"
   >("idle");
   const [executionLogs, setExecutionLogs] = useState<string[]>([]);
-  const [planText, setPlanText] = useState("");
   const [summaryText, setSummaryText] = useState("");
   const [modelUsed, setModelUsed] = useState("");
   const [modifiedFiles, setModifiedFiles] = useState<PreparedFileChange[]>([]);
   const [collapsedFiles, setCollapsedFiles] = useState<Record<string, boolean>>({});
 
-  const [commitResult, setCommitResult] = useState<{
-    commitUrl: string;
-    commitSha: string;
+  const [prResult, setPrResult] = useState<{
+    prUrl: string;
+    prNumber?: number;
+    branchName: string;
     filesCount: number;
   } | null>(null);
 
@@ -76,26 +84,148 @@ export default function SelfUpgradePage() {
     }
   }, []);
 
+  // Verify logged-in user's email against process.env.ADMIN_EMAIL on the backend
+  useEffect(() => {
+    if (authStatus === "loading") {
+      setOwnerStatus("checking");
+      return;
+    }
+    if (authStatus === "unauthenticated" || !session?.user?.email) {
+      setOwnerStatus("forbidden");
+      setOwnerError("Sign in with the owner Google account to access Self-Upgrade Studio.");
+      return;
+    }
+
+    let cancelled = false;
+    setOwnerStatus("checking");
+    fetch("/api/self-upgrade", { method: "GET", cache: "no-store" })
+      .then(async (res) => {
+        const data = (await res.json()) as { authorized?: boolean; error?: string };
+        if (cancelled) return;
+        if (res.ok && data.authorized) {
+          setOwnerStatus("authorized");
+          setOwnerError(null);
+        } else {
+          setOwnerStatus("forbidden");
+          setOwnerError(data.error || "403 Forbidden: Owner account required.");
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setOwnerStatus("forbidden");
+        setOwnerError("Could not verify owner session.");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authStatus, session?.user?.email]);
+
+  const handleLock = useCallback(() => {
+    sessionStorage.removeItem(SESSION_KEY);
+    setAdminSecret("");
+    setIsUnlocked(false);
+    setRepoFiles([]);
+    setSelectedFiles([]);
+    setModifiedFiles([]);
+    setPrResult(null);
+    setErrorMessage(null);
+    setStepPhase("idle");
+    toast("Admin Studio locked.");
+  }, []);
+
+  const loadRepoFiles = useCallback(
+    async (secretOverride?: string) => {
+      const activeSecret = secretOverride || adminSecret;
+      if (!activeSecret) return;
+
+      setLoadingFiles(true);
+      setErrorMessage(null);
+      try {
+        const res = await fetch("/api/self-upgrade", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "list_files", adminSecret: activeSecret }),
+        });
+        const data = (await res.json()) as {
+          success?: boolean;
+          files?: string[];
+          branch?: string;
+          error?: string;
+        };
+
+        if (res.status === 401) {
+          handleLock();
+          toast.error(data.error || "Unauthorized.");
+          return;
+        }
+
+        if (res.ok && data.success && Array.isArray(data.files)) {
+          setRepoFiles(data.files);
+          if (data.branch) setRepoBranch(data.branch);
+        } else {
+          const msg = data.error || "Failed to load repository files.";
+          setErrorMessage(msg);
+          toast.error(msg);
+        }
+      } catch {
+        const msg = "Network error loading repository file tree.";
+        setErrorMessage(msg);
+        toast.error(msg);
+      } finally {
+        setLoadingFiles(false);
+      }
+    },
+    [adminSecret, handleLock]
+  );
+
+  useEffect(() => {
+    if (ownerStatus === "authorized" && isUnlocked && adminSecret && repoFiles.length === 0) {
+      loadRepoFiles(adminSecret);
+    }
+  }, [ownerStatus, isUnlocked, adminSecret, repoFiles.length, loadRepoFiles]);
+
+  const filteredRepoFiles = useMemo(() => {
+    const q = fileSearch.trim().toLowerCase();
+    if (!q) return repoFiles;
+    return repoFiles.filter((f) => f.toLowerCase().includes(q));
+  }, [repoFiles, fileSearch]);
+
+  const toggleTargetFile = (filePath: string) => {
+    setSelectedFiles((prev) => {
+      if (prev.includes(filePath)) {
+        return prev.filter((p) => p !== filePath);
+      }
+      if (prev.length >= MAX_TARGET_FILES) {
+        toast.error(`Select up to ${MAX_TARGET_FILES} target files at a time.`);
+        return prev;
+      }
+      return [...prev, filePath];
+    });
+  };
+
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     const candidate = secretInput.trim();
     if (!candidate || verifying) return;
 
     setVerifying(true);
+    setErrorMessage(null);
     try {
       const res = await fetch("/api/self-upgrade", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "verify", adminSecret: candidate }),
       });
-      if (res.ok) {
+      const data = (await res.json()) as { success?: boolean; error?: string };
+      if (res.ok && data.success) {
         sessionStorage.setItem(SESSION_KEY, candidate);
         setAdminSecret(candidate);
         setIsUnlocked(true);
         setSecretInput("");
-        toast.success("Mini-Antigravity Studio unlocked!");
+        toast.success("Self-Upgrade Studio unlocked!");
       } else {
-        toast.error("Invalid ADMIN_SECRET.");
+        toast.error(data.error || "Invalid ADMIN_SECRET.");
       }
     } catch {
       toast.error("Failed to verify admin secret.");
@@ -104,37 +234,35 @@ export default function SelfUpgradePage() {
     }
   };
 
-  const handleLock = () => {
-    sessionStorage.removeItem(SESSION_KEY);
-    setAdminSecret("");
-    setIsUnlocked(false);
-    setModifiedFiles([]);
-    setCommitResult(null);
-    setStepPhase("idle");
-    toast("Admin Studio locked.");
-  };
-
-  const runPreview = async (mode: "feature" | "fix_error") => {
+  // Step 1: Plan & Diff
+  const runPlanAndDiff = async (mode: "feature" | "fix_error") => {
     const activeInstruction =
       mode === "fix_error" && !instruction.trim()
-        ? "Analyze the pasted build error log and fix the root cause cleanly across the relevant file(s)."
+        ? "Analyze the pasted build error log and fix the root cause cleanly in the selected file(s)."
         : instruction.trim();
+
+    if (selectedFiles.length === 0) {
+      const msg = "Select 1 to 3 target files before running Plan & Diff.";
+      setErrorMessage(msg);
+      toast.error(msg);
+      return;
+    }
 
     if ((!activeInstruction && !buildErrorLog.trim()) || isPreviewing) return;
 
     setIsPreviewing(true);
+    setErrorMessage(null);
     setModifiedFiles([]);
-    setCommitResult(null);
-    setExecutionLogs(["Scanning Repo tree via GitHub API..."]);
-    setStepPhase("scanning");
+    setPrResult(null);
+    setExecutionLogs([`Fetching ${selectedFiles.length} selected file(s) from '${repoBranch}'...`]);
+    setStepPhase("fetching");
 
-    const t1 = setTimeout(() => setStepPhase("reading"), 900);
-    const t2 = setTimeout(() => setStepPhase("patching"), 2100);
+    const timer = setTimeout(() => setStepPhase("planning"), 900);
 
     const toastId = toast.loading(
       mode === "fix_error"
-        ? "Mini-Antigravity diagnosing build error..."
-        : "Mini-Antigravity scanning repo & planning multi-file patches..."
+        ? "Diagnosing build error and building diff..."
+        : "Generating strict patch plan & diff..."
     );
 
     try {
@@ -144,52 +272,63 @@ export default function SelfUpgradePage() {
         body: JSON.stringify({
           action: "preview",
           adminSecret,
+          selectedFiles,
           instruction: activeInstruction,
           buildErrorLog: buildErrorLog.trim(),
-          hintFilePath: hintFilePath.trim(),
         }),
       });
 
-      clearTimeout(t1);
-      clearTimeout(t2);
+      clearTimeout(timer);
 
-      const data = await res.json();
+      const data = (await res.json()) as {
+        success?: boolean;
+        summary?: string;
+        modelUsed?: string;
+        executionLogs?: string[];
+        modifiedFiles?: PreparedFileChange[];
+        error?: string;
+      };
+
       if (res.status === 401) {
         handleLock();
-        toast.error("Session expired or unauthorized.", { id: toastId });
+        toast.error(data.error || "Session expired or unauthorized.", { id: toastId });
         return;
       }
 
-      if (res.ok && data.success) {
-        setPlanText(data.plan || "");
-        setSummaryText(data.summary || "multi-file self-upgrade");
+      if (res.ok && data.success && Array.isArray(data.modifiedFiles)) {
+        setSummaryText(data.summary || activeInstruction);
         setModelUsed(data.modelUsed || "");
         setExecutionLogs(Array.isArray(data.executionLogs) ? data.executionLogs : []);
-        setModifiedFiles(Array.isArray(data.modifiedFiles) ? data.modifiedFiles : []);
+        setModifiedFiles(data.modifiedFiles);
         setStepPhase("ready");
         toast.success(
-          `Prepared ${data.modifiedFiles?.length || 0} file(s) via ${data.modelUsed || "AI"}!`,
+          `Diff verified across ${data.modifiedFiles.length} file(s) via ${data.modelUsed || "LLM"}.`,
           { id: toastId }
         );
       } else {
+        const msg = data.error || "Failed to generate patch plan.";
         setStepPhase("idle");
-        toast.error(data.error || "Failed to generate upgrade patches.", { id: toastId });
+        setErrorMessage(msg);
+        toast.error(msg, { id: toastId, duration: 6000 });
       }
     } catch {
-      clearTimeout(t1);
-      clearTimeout(t2);
+      clearTimeout(timer);
       setStepPhase("idle");
-      toast.error("Network error running Mini-Antigravity.", { id: toastId });
+      const msg = "Network error while generating Plan & Diff.";
+      setErrorMessage(msg);
+      toast.error(msg, { id: toastId });
     } finally {
       setIsPreviewing(false);
     }
   };
 
-  const handleApproveAndPush = async () => {
-    if (modifiedFiles.length === 0 || isCommitting) return;
-    setIsCommitting(true);
+  // Step 2: Approve & Create PR
+  const handleApproveAndCreatePr = async () => {
+    if (modifiedFiles.length === 0 || isCreatingPr) return;
+    setIsCreatingPr(true);
+    setErrorMessage(null);
     const toastId = toast.loading(
-      `Creating atomic GitHub commit for ${modifiedFiles.length} file(s)...`
+      `Creating branch & Pull Request for ${modifiedFiles.length} file(s)...`
     );
 
     try {
@@ -197,44 +336,113 @@ export default function SelfUpgradePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "commit",
+          action: "create_pr",
           adminSecret,
           summary: summaryText,
           files: modifiedFiles.map((f) => ({
             path: f.path,
             content: f.upgradedCode,
+            sha: f.sha,
           })),
         }),
       });
 
-      const data = await res.json();
+      const data = (await res.json()) as {
+        success?: boolean;
+        prUrl?: string;
+        prNumber?: number;
+        branchName?: string;
+        filesCount?: number;
+        error?: string;
+      };
+
       if (res.status === 401) {
         handleLock();
-        toast.error("Unauthorized.", { id: toastId });
+        toast.error(data.error || "Unauthorized.", { id: toastId });
         return;
       }
 
-      if (res.ok && data.success) {
-        setCommitResult({
-          commitUrl: data.commitUrl,
-          commitSha: data.commitSha,
+      if (res.ok && data.success && data.prUrl) {
+        const branchName = data.branchName || "self-upgrade";
+        setPrResult({
+          prUrl: data.prUrl,
+          prNumber: data.prNumber,
+          branchName,
           filesCount: data.filesCount || modifiedFiles.length,
         });
-        setStepPhase("pushed");
+        setStepPhase("pr_opened");
         setExecutionLogs((prev) => [
           ...prev,
-          `Pushed Atomic Commit SHA: ${String(data.commitSha || "").slice(0, 7)}`,
+          `Created branch '${branchName}' and opened PR #${data.prNumber || ""} targeting '${repoBranch}'.`,
         ]);
-        toast.success("Atomic commit pushed! Vercel deploy triggered.", { id: toastId });
+        toast.success("Pull Request created! Vercel preview build triggered.", { id: toastId });
       } else {
-        toast.error(data.error || "Atomic commit failed.", { id: toastId });
+        const msg = data.error || "Failed to create Pull Request.";
+        setErrorMessage(msg);
+        toast.error(msg, { id: toastId, duration: 6000 });
       }
     } catch {
-      toast.error("Network error pushing atomic commit.", { id: toastId });
+      const msg = "Network error while creating Pull Request.";
+      setErrorMessage(msg);
+      toast.error(msg, { id: toastId });
     } finally {
-      setIsCommitting(false);
+      setIsCreatingPr(false);
     }
   };
+
+  if (authStatus === "loading" || ownerStatus === "checking") {
+    return (
+      <div className="w-full flex-1 flex items-center justify-center p-6 animate-fade-in">
+        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>Verifying owner access...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (ownerStatus === "forbidden") {
+    return (
+      <div className="w-full flex-1 flex items-center justify-center p-6 animate-fade-in">
+        <div
+          className={`w-full max-w-md p-6 rounded-3xl border shadow-xl backdrop-blur-md space-y-4 ${
+            isDark
+              ? "bg-[#12121b]/90 border-rose-500/30 text-white"
+              : "bg-white/90 border-rose-200 text-slate-900"
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div className="p-3 rounded-2xl border bg-rose-50 border-rose-200 text-rose-600">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div>
+              <h1 className="text-lg font-extrabold tracking-tight">
+                403 — Owner Access Only
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                {ownerError || "You do not have permission to access Self-Upgrade Studio."}
+              </p>
+            </div>
+          </div>
+
+          {authStatus === "unauthenticated" ? (
+            <button
+              type="button"
+              onClick={() => signIn("google", { callbackUrl: "/upgrade" })}
+              className="w-full py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Unlock className="w-4 h-4" />
+              <span>Sign in with Google</span>
+            </button>
+          ) : (
+            <p className="text-[11px] font-mono text-slate-500 dark:text-zinc-400">
+              Signed in as: {session?.user?.email || "Unknown"}
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!isUnlocked) {
     return (
@@ -259,10 +467,10 @@ export default function SelfUpgradePage() {
             </div>
             <div>
               <h1 className="text-lg font-extrabold tracking-tight">
-                🧬 Mini-Antigravity Studio
+                Self-Upgrade Studio
               </h1>
-              <p className="text-xs text-zinc-500">
-                Admin-Only Multi-File Coding Agent (Sohib). Auto-locks on tab close.
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                Admin-only PR-gated code editor. Auto-locks on tab close.
               </p>
             </div>
           </div>
@@ -297,12 +505,12 @@ export default function SelfUpgradePage() {
   }
 
   const pipelineSteps = [
-    { key: "scanning", label: "1. Scanning Repo" },
-    { key: "reading", label: "2. Reading Files" },
-    { key: "patching", label: "3. Applying Patches" },
-    { key: "pushed", label: "4. Pushed Commit SHA" },
+    { key: "fetching", label: "1. Fetch Selected Files" },
+    { key: "planning", label: "2. Plan & Verify Diff" },
+    { key: "ready", label: "3. Review Diff" },
+    { key: "pr_opened", label: "4. PR Opened" },
   ];
-  const phaseOrder = ["idle", "scanning", "reading", "patching", "ready", "pushed"];
+  const phaseOrder = ["idle", "fetching", "planning", "ready", "pr_opened"];
   const currentPhaseIdx = phaseOrder.indexOf(stepPhase);
 
   return (
@@ -327,15 +535,15 @@ export default function SelfUpgradePage() {
           </div>
           <div>
             <h1 className="text-base font-extrabold flex items-center gap-2">
-              🧬 Mini-Antigravity Multi-File Studio
+              Self-Upgrade Studio
               {modelUsed && (
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
                   {modelUsed}
                 </span>
               )}
             </h1>
-            <p className="text-xs text-zinc-500">
-              Autonomous Repo Scanner • SEARCH/REPLACE Patcher • Atomic GitHub Commits
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              Target File Picker (1-3 files) • Verified Diff • Safe Pull Request to {repoBranch}
             </p>
           </div>
         </div>
@@ -350,6 +558,34 @@ export default function SelfUpgradePage() {
         </button>
       </div>
 
+      {/* Clear Readable Error Banner */}
+      {errorMessage && (
+        <div
+          role="alert"
+          className={`p-4 rounded-2xl border flex items-start justify-between gap-3 text-xs ${
+            isDark
+              ? "bg-rose-950/40 border-rose-500/40 text-rose-200"
+              : "bg-rose-50 border-rose-200 text-rose-800"
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-500 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold">Self-Upgrade Error</p>
+              <p className="leading-relaxed">{errorMessage}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            className="p-1 rounded-lg hover:bg-rose-500/15 cursor-pointer shrink-0"
+            aria-label="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Step-by-step Execution Log Bar */}
       {stepPhase !== "idle" && (
         <div
@@ -363,11 +599,12 @@ export default function SelfUpgradePage() {
             {pipelineSteps.map((st, i) => {
               const stepIdx = i + 1;
               const isDone =
-                currentPhaseIdx > stepIdx || (st.key === "pushed" && stepPhase === "pushed");
+                currentPhaseIdx > stepIdx ||
+                (st.key === "pr_opened" && stepPhase === "pr_opened") ||
+                (st.key === "ready" && stepPhase === "ready");
               const isActive =
-                (st.key === "scanning" && stepPhase === "scanning") ||
-                (st.key === "reading" && stepPhase === "reading") ||
-                (st.key === "patching" && stepPhase === "patching");
+                (st.key === "fetching" && stepPhase === "fetching") ||
+                (st.key === "planning" && stepPhase === "planning");
 
               return (
                 <span
@@ -394,7 +631,7 @@ export default function SelfUpgradePage() {
           </div>
 
           {executionLogs.length > 0 && (
-            <div className="text-[11px] font-mono text-zinc-500 space-y-0.5 pt-1 border-t border-slate-100 dark:border-white/10">
+            <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 space-y-0.5 pt-1 border-t border-slate-100 dark:border-white/10">
               {executionLogs.map((log, idx) => (
                 <div key={idx}>• {log}</div>
               ))}
@@ -402,6 +639,136 @@ export default function SelfUpgradePage() {
           )}
         </div>
       )}
+
+      {/* Target File Picker (1-3 Files) */}
+      <div
+        className={`p-5 rounded-3xl border shadow-sm backdrop-blur-md space-y-3 ${
+          isDark
+            ? "bg-[#12121b]/85 border-purple-500/20 text-white"
+            : "bg-white/90 border-slate-200 text-slate-900"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xs font-bold flex items-center gap-1.5">
+              <FileCode className="w-4 h-4 text-rose-500" />
+              <span>
+                Target Files ({selectedFiles.length}/{MAX_TARGET_FILES} selected)
+              </span>
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+              Pick 1 to 3 editable files from <span className="font-mono">{repoBranch}</span> to keep context focused and save tokens.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => loadRepoFiles()}
+            disabled={loadingFiles}
+            className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-purple-500/30 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingFiles ? "animate-spin" : ""}`} />
+            <span>{loadingFiles ? "Loading..." : "Refresh Files"}</span>
+          </button>
+        </div>
+
+        {/* Selected File Chips */}
+        {selectedFiles.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {selectedFiles.map((filePath) => (
+              <span
+                key={filePath}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border ${
+                  isDark
+                    ? "bg-purple-950/50 border-purple-500/40 text-purple-200"
+                    : "bg-rose-50 border-rose-200 text-rose-700"
+                }`}
+              >
+                <span>{filePath}</span>
+                <button
+                  type="button"
+                  onClick={() => toggleTargetFile(filePath)}
+                  className="hover:text-rose-500 cursor-pointer"
+                  aria-label={`Remove ${filePath}`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Search Input */}
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={fileSearch}
+            onChange={(e) => setFileSearch(e.target.value)}
+            placeholder="Filter repository files (e.g. ChatInterface, websites, globals.css)..."
+            className={`w-full border rounded-xl pl-8 pr-3 py-2 text-xs font-mono outline-none ${
+              isDark
+                ? "bg-black/50 border-purple-500/25 text-white placeholder:text-zinc-500"
+                : "bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400 focus:border-rose-500"
+            }`}
+          />
+        </div>
+
+        {/* File Checklist */}
+        <div
+          className={`max-h-48 overflow-y-auto rounded-xl border divide-y ${
+            isDark
+              ? "bg-black/40 border-purple-500/20 divide-white/5"
+              : "bg-slate-50/70 border-slate-200 divide-slate-200/70"
+          }`}
+        >
+          {loadingFiles && repoFiles.length === 0 ? (
+            <div className="p-4 flex items-center justify-center gap-2 text-xs text-zinc-400">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>Scanning repository tree...</span>
+            </div>
+          ) : filteredRepoFiles.length === 0 ? (
+            <div className="p-4 text-center text-xs text-zinc-400">
+              {repoFiles.length === 0
+                ? "No editable files loaded. Click Refresh Files."
+                : "No files match your filter."}
+            </div>
+          ) : (
+            filteredRepoFiles.map((filePath) => {
+              const isSelected = selectedFiles.includes(filePath);
+              return (
+                <button
+                  key={filePath}
+                  type="button"
+                  onClick={() => toggleTargetFile(filePath)}
+                  className={`w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-mono transition-colors cursor-pointer ${
+                    isSelected
+                      ? isDark
+                        ? "bg-purple-600/20 text-purple-200"
+                        : "bg-rose-50 text-rose-700 font-semibold"
+                      : isDark
+                      ? "hover:bg-white/5 text-zinc-300"
+                      : "hover:bg-white text-slate-700"
+                  }`}
+                >
+                  <span className="truncate">{filePath}</span>
+                  <span
+                    className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                      isSelected
+                        ? "bg-rose-600 border-rose-600 text-white"
+                        : isDark
+                        ? "border-zinc-600"
+                        : "border-slate-300"
+                    }`}
+                  >
+                    {isSelected && <Check className="w-3 h-3" />}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
 
       {/* Main Prompt + Fix Build Error Controls */}
       <div
@@ -412,17 +779,16 @@ export default function SelfUpgradePage() {
         }`}
       >
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Feature / Multi-File Upgrade Request */}
           <div className="space-y-2">
             <label className="text-xs font-bold flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-rose-500" />
-              Describe Feature or Multi-File Upgrade
+              Describe Upgrade, UI Polish, or Copy Audit
             </label>
             <textarea
               rows={4}
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
-              placeholder="e.g. Add a /analytics route with a Recharts usage dashboard and link it in Sidebar.tsx..."
+              placeholder="Describe the exact changes to apply to your selected target files..."
               className={`w-full border rounded-xl p-3 text-xs outline-none resize-y ${
                 isDark
                   ? "bg-black/50 border-purple-500/25 text-white placeholder:text-zinc-500"
@@ -431,17 +797,16 @@ export default function SelfUpgradePage() {
             />
           </div>
 
-          {/* Fix Build Error Input Box */}
           <div className="space-y-2">
             <label className="text-xs font-bold flex items-center gap-1.5">
               <Wrench className="w-3.5 h-3.5 text-amber-500" />
-              Fix Build Error (Optional Vercel / TypeScript Log)
+              Build Error Log (Optional)
             </label>
             <textarea
               rows={4}
               value={buildErrorLog}
               onChange={(e) => setBuildErrorLog(e.target.value)}
-              placeholder="Paste any Vercel build or TypeScript error log here to auto-diagnose and patch..."
+              placeholder="Paste any Vercel build or TypeScript error log here to diagnose and patch..."
               className={`w-full border rounded-xl p-3 text-xs font-mono outline-none resize-y ${
                 isDark
                   ? "bg-black/50 border-purple-500/25 text-white placeholder:text-zinc-500"
@@ -451,106 +816,90 @@ export default function SelfUpgradePage() {
           </div>
         </div>
 
-        {/* Optional Target File Hint */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <label className="text-[11px] font-bold text-zinc-500 block mb-1 flex items-center gap-1">
-              <FileCode className="w-3 h-3" />
-              Optional File Hint (Auto-detected if blank)
-            </label>
-            <select
-              value={hintFilePath}
-              onChange={(e) => setHintFilePath(e.target.value)}
-              className={`w-full border rounded-xl px-3 py-2 text-xs font-mono outline-none ${
-                isDark
-                  ? "bg-black/50 border-purple-500/25 text-white"
-                  : "bg-slate-50 border-slate-200 text-slate-900"
-              }`}
-            >
-              {PRESET_FILES.map((f) => (
-                <option key={f} value={f}>
-                  {f || "Auto-detect relevant files from repo"}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex flex-wrap items-end gap-2.5">
-            <button
-              type="button"
-              onClick={() => runPreview("feature")}
-              disabled={(!instruction.trim() && !buildErrorLog.trim()) || isPreviewing}
-              className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              {isPreviewing ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5" />
-              )}
-              <span>{isPreviewing ? "Scanning & Patching..." : "Plan & Preview Upgrade"}</span>
-            </button>
-
-            {buildErrorLog.trim() && (
-              <button
-                type="button"
-                onClick={() => runPreview("fix_error")}
-                disabled={isPreviewing}
-                className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <Wrench className="w-3.5 h-3.5" />
-                <span>🩹 Auto-Fix Build Error</span>
-              </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => runPlanAndDiff("feature")}
+            disabled={
+              selectedFiles.length === 0 ||
+              (!instruction.trim() && !buildErrorLog.trim()) ||
+              isPreviewing ||
+              isCreatingPr
+            }
+            className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            {isPreviewing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
             )}
+            <span>{isPreviewing ? "Planning & Verifying..." : "1. Plan & Diff"}</span>
+          </button>
 
+          {buildErrorLog.trim() && (
             <button
               type="button"
-              onClick={handleApproveAndPush}
-              disabled={modifiedFiles.length === 0 || isCommitting}
-              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer"
+              onClick={() => runPlanAndDiff("fix_error")}
+              disabled={selectedFiles.length === 0 || isPreviewing || isCreatingPr}
+              className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer"
             >
-              {isCommitting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Rocket className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {isCommitting
-                  ? "Pushing Atomic Commit..."
-                  : `🚀 Approve & Push (${modifiedFiles.length})`}
-              </span>
+              <Wrench className="w-3.5 h-3.5" />
+              <span>Fix Build Error</span>
             </button>
-          </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleApproveAndCreatePr}
+            disabled={modifiedFiles.length === 0 || isCreatingPr || isPreviewing}
+            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            {isCreatingPr ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <GitPullRequest className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {isCreatingPr
+                ? "Creating Branch & PR..."
+                : `2. Approve & Create PR (${modifiedFiles.length})`}
+            </span>
+          </button>
         </div>
       </div>
 
-      {/* Commit Result Banner */}
-      {commitResult && (
+      {/* Pull Request Created Banner */}
+      {prResult && (
         <div className="p-4 rounded-2xl border border-emerald-300 bg-emerald-50 text-emerald-900 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-bold">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span>
-              Atomic Commit ({commitResult.commitSha.slice(0, 7)}) pushed across{" "}
-              {commitResult.filesCount} file(s) — Vercel deploy triggered!
-            </span>
+          <div className="flex items-start gap-2.5 text-xs">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">
+                Pull Request {prResult.prNumber ? `#${prResult.prNumber}` : ""} opened from{" "}
+                <span className="font-mono">{prResult.branchName}</span> ({prResult.filesCount}{" "}
+                file{prResult.filesCount === 1 ? "" : "s"})
+              </p>
+              <p className="text-[11px] text-emerald-800 mt-0.5">
+                Vercel will generate a Preview URL on this PR before you merge into {repoBranch}.
+              </p>
+            </div>
           </div>
-          {commitResult.commitUrl && (
-            <a
-              href={commitResult.commitUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1"
-            >
-              <span>View Commit on GitHub</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
+          <a
+            href={prResult.prUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            <span>Open PR on GitHub</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
         </div>
       )}
 
-      {/* Collapsible Multi-File Patch / Diff Preview */}
+      {/* Verified Before / After Diff Preview */}
       {modifiedFiles.length > 0 && (
         <div className="space-y-3">
-          {planText && (
+          {summaryText && (
             <div
               className={`p-4 rounded-2xl border text-xs ${
                 isDark
@@ -558,10 +907,10 @@ export default function SelfUpgradePage() {
                   : "bg-white/90 border-slate-200 text-slate-800"
               }`}
             >
-              <span className="font-bold text-rose-600">Agent Plan: </span>
-              <span>{planText}</span>
-              <div className="text-[11px] font-mono text-zinc-400 mt-1">
-                Commit: chore(self-upgrade): {summaryText}
+              <span className="font-bold text-rose-600">Summary: </span>
+              <span>{summaryText}</span>
+              <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 mt-1">
+                PR Title: Self-Upgrade: {summaryText.slice(0, 72)}
               </div>
             </div>
           )}
@@ -587,74 +936,47 @@ export default function SelfUpgradePage() {
                   }
                   className="w-full px-4 py-3 flex items-center justify-between gap-2 text-xs font-bold hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer"
                 >
-                  <div className="flex items-center gap-2">
-                    <Code2 className="w-4 h-4 text-rose-500" />
-                    <span className="font-mono">{file.path}</span>
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full border ${
-                        file.type === "create"
-                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                          : "bg-blue-50 text-blue-700 border-blue-200"
-                      }`}
-                    >
-                      {file.type === "create"
-                        ? "CREATE FILE"
-                        : `PATCH (${file.patches?.length || 0} hunks)`}
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Code2 className="w-4 h-4 text-rose-500 shrink-0" />
+                    <span className="font-mono truncate">{file.path}</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full border bg-blue-50 text-blue-700 border-blue-200 shrink-0">
+                      {file.patches.length} edit{file.patches.length === 1 ? "" : "s"}
                     </span>
-                    {file.patchErrors && file.patchErrors.length > 0 && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 flex items-center gap-1">
-                        <AlertTriangle className="w-3 h-3" />
-                        {file.patchErrors.length} warning
-                      </span>
-                    )}
                   </div>
                   {isCollapsed ? (
-                    <ChevronDown className="w-4 h-4 text-zinc-400" />
+                    <ChevronDown className="w-4 h-4 text-zinc-400 shrink-0" />
                   ) : (
-                    <ChevronUp className="w-4 h-4 text-zinc-400" />
+                    <ChevronUp className="w-4 h-4 text-zinc-400 shrink-0" />
                   )}
                 </button>
 
                 {!isCollapsed && (
                   <div className="p-4 pt-0 space-y-3 border-t border-slate-100 dark:border-white/10">
-                    {file.type === "patch" && file.patches && file.patches.length > 0 && (
-                      <div className="space-y-2 pt-3">
-                        {file.patches.map((hunk, hIdx) => (
-                          <div
-                            key={hIdx}
-                            className="grid grid-cols-1 lg:grid-cols-2 gap-2 text-[11px] font-mono"
-                          >
-                            <div>
-                              <span className="text-[10px] font-bold text-rose-600 block mb-1">
-                                - SEARCH (Hunk #{hIdx + 1})
-                              </span>
-                              <pre className="p-2.5 rounded-xl bg-slate-950 text-rose-300 overflow-auto max-h-48">
-                                {hunk.search}
-                              </pre>
-                            </div>
-                            <div>
-                              <span className="text-[10px] font-bold text-emerald-600 block mb-1">
-                                + REPLACE (Hunk #{hIdx + 1})
-                              </span>
-                              <pre className="p-2.5 rounded-xl bg-slate-950 text-emerald-300 overflow-auto max-h-48">
-                                {hunk.replace}
-                              </pre>
-                            </div>
+                    <div className="space-y-2 pt-3">
+                      {file.patches.map((hunk, hIdx) => (
+                        <div
+                          key={hIdx}
+                          className="grid grid-cols-1 lg:grid-cols-2 gap-2 text-[11px] font-mono"
+                        >
+                          <div>
+                            <span className="text-[10px] font-bold text-rose-600 block mb-1">
+                              - BEFORE (Edit #{hIdx + 1})
+                            </span>
+                            <pre className="p-2.5 rounded-xl bg-slate-950 text-rose-300 overflow-auto max-h-56 whitespace-pre-wrap break-words">
+                              {hunk.search}
+                            </pre>
                           </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {file.type === "create" && (
-                      <div className="pt-3">
-                        <span className="text-[10px] font-bold text-emerald-600 block mb-1">
-                          + NEW FILE CONTENT
-                        </span>
-                        <pre className="p-3 rounded-xl bg-slate-950 text-emerald-300 text-[11px] font-mono overflow-auto max-h-80">
-                          {file.upgradedCode}
-                        </pre>
-                      </div>
-                    )}
+                          <div>
+                            <span className="text-[10px] font-bold text-emerald-600 block mb-1">
+                              + AFTER (Edit #{hIdx + 1})
+                            </span>
+                            <pre className="p-2.5 rounded-xl bg-slate-950 text-emerald-300 overflow-auto max-h-56 whitespace-pre-wrap break-words">
+                              {hunk.replace}
+                            </pre>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
