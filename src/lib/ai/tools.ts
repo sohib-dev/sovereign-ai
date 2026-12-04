@@ -8,9 +8,6 @@
 /**
  * A tool the AI agent can call to perform an action.
  */
-import { generateSmartWebsite } from "./smart-generator";
-import { savePublishedSite } from "../siteStore";
-
 export interface Tool {
   /** Unique machine-readable name, e.g. "sendEmail". */
   name: string;
@@ -77,33 +74,12 @@ const tools: Tool[] = [
   {
     name: "buildWebsite",
     description:
-      "Build a complete website from a description. Requires 'prompt' and optionally 'template' (portfolio, landing, blog, ecommerce).",
-    execute: async (input) => {
-      const prompt = (input.prompt as string) || "Modern Web Platform";
-      const template = (input.template as string) || "saas";
-      const site = await generateSmartWebsite(prompt, template);
-      savePublishedSite({
-        slug: site.slug,
-        title: site.title,
-        html: site.html,
-        css: site.css,
-        js: site.js,
-        createdAt: new Date().toISOString(),
-      });
-      const { getSupabaseConfig, saveGeneratedWebsiteToSupabase } = await import(
-        "@/lib/supabaseWebsites"
-      );
-      if (getSupabaseConfig()) {
-        await saveGeneratedWebsiteToSupabase({
-          slug: site.slug,
-          title: site.title,
-          prompt,
-          category: template,
-          html_content: site.html,
-          user_email: null,
-        });
-      }
-      return `Website '${site.title}' built and deployed successfully! Live URL: /sites/${site.slug}`;
+      "Directs the user to the external Sovereign Web Builder to create and deploy websites.",
+    execute: async () => {
+      const builderUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "";
+      return builderUrl
+        ? `Website Builder is available at ${builderUrl}`
+        : "Website Builder is hosted externally. Please configure NEXT_PUBLIC_WEB_BUILDER_URL.";
     },
   },
 ];

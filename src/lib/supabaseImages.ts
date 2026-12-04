@@ -3,7 +3,7 @@
 // Reuses getSupabaseConfig & supabaseFetch safely with graceful fallback
 // ============================================
 
-import { getSupabaseConfig, supabaseFetch } from "@/lib/supabaseWebsites";
+import { getSupabaseConfig, supabaseFetch } from "@/lib/supabaseClient";
 
 export interface GeneratedImageRow {
   id: string;

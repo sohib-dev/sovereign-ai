@@ -881,31 +881,18 @@ Include:
 5. Location & Contact section mentioning ${lead.address} with store hours and a clean Google Maps directions card.
 6. Mobile-responsive layout styled with Tailwind CSS, glassmorphism cards, and warm inviting colors.`;
 
-      const res = await fetch("/api/websites/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt,
-          category: lead.businessType.toLowerCase(),
-        }),
-      });
-
-      const json = await res.json();
-      if (json.success && json.data?.liveUrl) {
-        const fullUrl =
-          typeof window !== "undefined"
-            ? `${window.location.origin}${json.data.liveUrl}`
-            : json.data.liveUrl;
-        setDemoUrls((prev) => ({ ...prev, [lead.id]: fullUrl }));
+      const builderUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL;
+      if (builderUrl) {
+        window.open(builderUrl, "_blank", "noopener,noreferrer");
         playSuccessChime();
-        toast.success(`Demo site ready for ${lead.name}!`, { id: toastId });
+        toast.success(`Opened Web Builder for ${lead.name}!`, { id: toastId });
       } else {
-        const err = json.error || "Failed to generate demo site.";
+        const err = "Web Builder URL is not configured (NEXT_PUBLIC_WEB_BUILDER_URL).";
         setDemoErrors((prev) => ({ ...prev, [lead.id]: err }));
         toast.error(err, { id: toastId });
       }
     } catch {
-      const err = "Connection error generating demo site.";
+      const err = "Could not open Web Builder.";
       setDemoErrors((prev) => ({ ...prev, [lead.id]: err }));
       toast.error(err, { id: toastId });
     } finally {
@@ -1511,7 +1498,14 @@ Include:
                 glowClass: isDark
                   ? "border-cyan-400/35 hover:border-cyan-300 shadow-[0_10px_30px_rgba(34,211,238,0.16)] hover:shadow-[0_18px_40px_rgba(34,211,238,0.32)]"
                   : "border-indigo-200/90 hover:border-indigo-400 shadow-[0_10px_28px_rgba(79,70,229,0.12)] hover:shadow-[0_18px_38px_rgba(79,70,229,0.24)]",
-                action: () => router.push("/websites"),
+                action: () => {
+                  const url = process.env.NEXT_PUBLIC_WEB_BUILDER_URL;
+                  if (url) {
+                    window.location.href = url;
+                  } else {
+                    toast.error("Web Builder URL is not configured (NEXT_PUBLIC_WEB_BUILDER_URL).");
+                  }
+                },
               },
               {
                 title: "Integrations",
@@ -1853,10 +1847,7 @@ Include:
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           {leadsByMessageId[msg.id].map((lead) => {
                             const customDemo = demoUrls[lead.id];
-                            const sampleUrl =
-                              typeof window !== "undefined"
-                                ? `${window.location.origin}/websites`
-                                : "https://ai-agent-platform-beta-three.vercel.app/websites";
+                            const sampleUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "";
 
                             let pitch = "";
                             if (customDemo) {
@@ -2107,8 +2098,8 @@ Include:
                           )}
                         </button>
 
-                        <Link
-                          href="/websites"
+                        <a
+                          href={process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "#"}
                           className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all ${
                             isDark
                               ? "bg-white/5 hover:bg-white/10 border-purple-500/25 text-zinc-300"
@@ -2116,7 +2107,7 @@ Include:
                           }`}
                         >
                           <span>Open in Web Studio</span>
-                        </Link>
+                        </a>
                       </div>
                     </div>
                   )}

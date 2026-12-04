@@ -436,8 +436,6 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
             <span className="text-zinc-400 font-mono text-[11px] uppercase tracking-wider">
               {pathname === "/" || pathname === "/chat"
                 ? "Chat & Cognitive Studio"
-                : pathname === "/websites"
-                ? "Autonomous Web Builder"
                 : pathname === "/images"
                 ? "Creative Visual Studio"
                 : pathname === "/whatsapp"

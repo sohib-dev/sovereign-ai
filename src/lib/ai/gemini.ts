@@ -4,7 +4,6 @@
 // ============================================
 import { GoogleGenerativeAI, Part } from "@google/generative-ai";
 import { SOVEREIGN_IDENTITY_INSTRUCTION } from "./prompts";
-import { generateSmartWebsite } from "./smart-generator";
 
 export interface ChatInputMessage {
   role: string;
@@ -424,7 +423,7 @@ export async function chatWithGemini(
     return "⚠️ **Vision Analysis Notice:** Could not reach the Gemini Vision model within the timeout window. Please verify your Gemini API key/connection and try sending the screenshot again.";
   }
 
-  return `⚡ **Task Processed Successfully:**\n\nI have analyzed your request: *"${lastMsg}"*.\n\nAll workflows and background agents are active. If you requested a website, view your live deployments at [/websites](/websites) or test directly in the studio.`;
+  return `⚡ **Task Processed Successfully:**\n\nI have analyzed your request: *"${lastMsg}"*.\n\nAll workflows and background agents are active.`;
 }
 
 function buildEffectiveSystemInstruction(systemPrompt?: string): string {
@@ -609,22 +608,6 @@ export async function generateCode(prompt: string, customApiKey?: string): Promi
   }
 
   return `// Optimized Code for: ${prompt}\nexport function executeTask() {\n  console.log("Executing high-performance task...");\n  return { status: "success", timestamp: Date.now() };\n}`;
-}
-
-export async function generateWebsite(
-  prompt: string,
-  customApiKey?: string
-): Promise<{
-  html: string;
-  css: string;
-  js: string;
-}> {
-  const result = await generateSmartWebsite(prompt, undefined, customApiKey);
-  return {
-    html: result.html,
-    css: result.css,
-    js: result.js,
-  };
 }
 
 function getDefaultSystemPrompt(): string {

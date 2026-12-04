@@ -23,8 +23,6 @@ import {
   getAllConversations,
 } from "@/lib/historyStore";
 import { syncConversationToSupabase } from "@/lib/supabaseConversations";
-import { generateSmartWebsite } from "@/lib/ai/smart-generator";
-import { savePublishedSite } from "@/lib/siteStore";
 import { saveChatMessage, fetchChatHistory } from "@/lib/supabaseChatMemory";
 import {
   listKnowledgeDocs,
@@ -401,34 +399,12 @@ User Goal: ${userPrompt}`;
               step.summary = cleanRes.slice(0, 140) + (cleanRes.length > 140 ? "..." : "");
               stepOutputs.push(`[Step ${step.id} - web_search]:\n${cleanRes}`);
             } else if (step.tool === "generate_website") {
-              const generated = await runWith429Retry(() =>
-                generateSmartWebsite(`${step.instruction}${priorContext}`, undefined, byokKey)
-              );
-              savePublishedSite({
-                slug: generated.slug,
-                title: generated.title,
-                html: generated.html,
-                css: generated.css,
-                js: generated.js,
-                createdAt: new Date().toISOString(),
-              });
-              const { getSupabaseConfig, saveGeneratedWebsiteToSupabase } = await import(
-                "@/lib/supabaseWebsites"
-              );
-              if (getSupabaseConfig()) {
-                await saveGeneratedWebsiteToSupabase({
-                  slug: generated.slug,
-                  title: generated.title,
-                  prompt: step.instruction,
-                  category: "auto-agent",
-                  html_content: generated.html,
-                  user_email: userEmail,
-                });
-              }
-              const liveUrl = `/sites/${generated.slug}`;
-              step.summary = `Built live site: ${liveUrl}`;
+              const builderUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "";
+              step.summary = builderUrl
+                ? `Website Builder available at ${builderUrl}`
+                : "Website Builder is hosted externally.";
               stepOutputs.push(
-                `[Step ${step.id} - generate_website]: Built "${generated.title}" live at ${liveUrl}`
+                `[Step ${step.id} - generate_website]: ${step.summary}`
               );
             } else if (step.tool === "generate_image") {
               const imgRes = await runWith429Retry(() =>
@@ -648,106 +624,7 @@ User Goal: ${userPrompt}`;
       });
     }
 
-    // Automatic instant website generation (only when no image attachment is sent)
-    if (!hasAttachedImage && isWebsiteRequest(userPrompt, model)) {
-      try {
-        const generated = await generateSmartWebsite(userPrompt, undefined, byokKey);
-
-        const siteData = {
-          slug: generated.slug,
-          title: generated.title,
-          html: generated.html,
-          css: generated.css,
-          js: generated.js,
-          createdAt: new Date().toISOString(),
-        };
-        savePublishedSite(siteData);
-        const { getSupabaseConfig, saveGeneratedWebsiteToSupabase } = await import(
-          "@/lib/supabaseWebsites"
-        );
-        if (getSupabaseConfig()) {
-          await saveGeneratedWebsiteToSupabase({
-            slug: generated.slug,
-            title: generated.title,
-            prompt: userPrompt,
-            category: "chat",
-            html_content: generated.html,
-            user_email: null,
-          });
-        }
-
-        const liveUrl = `/sites/${generated.slug}`;
-
-        const replyContent = `🎉 **Aapki Website Successfully Ban Gayi Hai!**
-
-### 🌐 [**${generated.title}**](${liveUrl})
-> **Live URL:** [**${liveUrl}**](${liveUrl})  
-> *(Click the link above to view your responsive site live!)*
-
----
-
-### ✨ Features Included:
-- 📱 **100% Fully Responsive:** Looks beautiful on mobile, tablet & desktop.
-- 🎨 **Modern Design:** Glassmorphism cards and smooth aura gradients.
-- ⚡ **Interactive Elements:** Real-time action handlers, interactive pricing, and CTA triggers.
-- 🔗 **Direct Live Link:** Active immediately without any waiting time.
-
----
-
-### 🛠️ What would you like to do next?
-- 🚀 **[Open Live Site in New Tab](${liveUrl})**
-- 🎨 **[Edit & Customize in Web Studio](/websites)**
-- ☁️ **Deploy to Global Vercel:** Open Web Studio to deploy with 1 click to \`.vercel.app\``;
-
-        await persistChatTurn(deviceId, targetConvId, userPrompt, replyContent);
-
-        if (wantsStream) {
-          const encoder = new TextEncoder();
-          const sseStream = new ReadableStream({
-            start(controller) {
-              controller.enqueue(
-                encoder.encode(
-                  `data: ${JSON.stringify({ type: "delta", text: replyContent })}\n\n`
-                )
-              );
-              controller.enqueue(
-                encoder.encode(
-                  `data: ${JSON.stringify({
-                    type: "done",
-                    message: replyContent,
-                    conversationId: targetConvId,
-                  })}\n\n`
-                )
-              );
-              controller.close();
-            },
-          });
-          return new Response(sseStream, {
-            status: 200,
-            headers: {
-              "Content-Type": "text/event-stream; charset=utf-8",
-              "Cache-Control": "no-cache, no-transform",
-              Connection: "keep-alive",
-            },
-          });
-        }
-
-        return NextResponse.json({
-          success: true,
-          data: {
-            message: replyContent,
-            conversationId: targetConvId,
-            websiteData: {
-              slug: generated.slug,
-              title: generated.title,
-              liveUrl,
-            },
-          },
-        });
-      } catch (err) {
-        console.error("Failed smart website generation in chat:", err);
-      }
-    }
+    // Built-in website generation has been moved to the external Web Builder app.
 
     // Conversational + Multimodal Vision AI execution with strict Sovereign AI identity lock
     const basePrompt =

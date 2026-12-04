@@ -33,11 +33,21 @@ import Interactive3DButton, { triggerParticleBurst } from "./Interactive3DButton
 import toast from "react-hot-toast";
 import { isSoundEnabled, setSoundEnabled, playButtonPop } from "@/lib/soundEffects";
 
-export const navTabs = [
+export const navTabs: Array<{
+  label: string;
+  href: string;
+  icon: typeof MessageSquare;
+  external?: boolean;
+}> = [
   { label: "Chat", href: "/chat", icon: MessageSquare },
   { label: "WhatsApp Bot", href: "/whatsapp", icon: Phone },
   { label: "Studio", href: "/images", icon: Sparkles },
-  { label: "Web Builder", href: "/websites", icon: Globe },
+  {
+    label: "Web Builder",
+    href: process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "#",
+    icon: Globe,
+    external: true,
+  },
   { label: "Integrations", href: "/integrations", icon: Layers },
   { label: "Config", href: "/settings", icon: Settings },
 ];
@@ -221,6 +231,41 @@ export default function Sidebar({ isMobileDrawer = false, onCloseMobile }: Sideb
               pathname === tab.href ||
               (tab.href === "/chat" && (pathname === "/" || pathname === "/chat"));
 
+            const content = (
+              <motion.div
+                whileHover={{ scale: 1.02, translateX: isExpanded ? 3 : 0 }}
+                whileTap={{ scale: 0.97 }}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+                  isActive
+                    ? isDark
+                      ? "bg-gradient-to-r from-purple-600 via-purple-500 to-fuchsia-600 text-white font-bold shadow-[0_4px_16px_rgba(147,51,234,0.38)] border-t border-purple-300/40"
+                      : "bg-gradient-to-r from-rose-600 via-rose-500 to-pink-600 text-white font-bold shadow-[0_4px_16px_rgba(244,63,94,0.38)] border-t border-rose-300/40"
+                    : isDark
+                    ? "text-zinc-400 hover:text-white hover:bg-purple-950/20 hover:border-purple-500/20 border border-transparent"
+                    : "text-zinc-600 hover:text-rose-600 hover:bg-rose-50/80 hover:border-rose-200 border border-transparent"
+                } ${!isExpanded ? "justify-center px-0" : ""}`}
+                title={!isExpanded ? tab.label : undefined}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                {isExpanded && <span className="truncate">{tab.label}</span>}
+              </motion.div>
+            );
+
+            if (tab.external) {
+              return (
+                <a
+                  key={tab.label}
+                  href={tab.href}
+                  onClick={() => {
+                    if (onCloseMobile) onCloseMobile();
+                  }}
+                  className="block"
+                >
+                  {content}
+                </a>
+              );
+            }
+
             return (
               <Link
                 key={tab.href}
@@ -230,23 +275,7 @@ export default function Sidebar({ isMobileDrawer = false, onCloseMobile }: Sideb
                 }}
                 className="block"
               >
-                <motion.div
-                  whileHover={{ scale: 1.02, translateX: isExpanded ? 3 : 0 }}
-                  whileTap={{ scale: 0.97 }}
-                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
-                    isActive
-                      ? isDark
-                        ? "bg-gradient-to-r from-purple-600 via-purple-500 to-fuchsia-600 text-white font-bold shadow-[0_4px_16px_rgba(147,51,234,0.38)] border-t border-purple-300/40"
-                        : "bg-gradient-to-r from-rose-600 via-rose-500 to-pink-600 text-white font-bold shadow-[0_4px_16px_rgba(244,63,94,0.38)] border-t border-rose-300/40"
-                      : isDark
-                      ? "text-zinc-400 hover:text-white hover:bg-purple-950/20 hover:border-purple-500/20 border border-transparent"
-                      : "text-zinc-600 hover:text-rose-600 hover:bg-rose-50/80 hover:border-rose-200 border border-transparent"
-                  } ${!isExpanded ? "justify-center px-0" : ""}`}
-                  title={!isExpanded ? tab.label : undefined}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {isExpanded && <span className="truncate">{tab.label}</span>}
-                </motion.div>
+                {content}
               </Link>
             );
           })}

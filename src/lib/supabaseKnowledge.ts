@@ -3,7 +3,7 @@
 // Per-user document storage for RAG (Q&A grounding)
 // ============================================
 
-import { getSupabaseConfig, supabaseFetch } from "@/lib/supabaseWebsites";
+import { getSupabaseConfig, supabaseFetch } from "@/lib/supabaseClient";
 
 export interface KnowledgeDocRow {
   id: string;

@@ -123,31 +123,17 @@ Include:
 5. Location & Contact section mentioning ${lead.address} with store hours and a clean Google Maps directions card.
 6. Mobile-responsive layout styled with Tailwind CSS, glassmorphism cards, and warm inviting colors.`;
 
-      const res = await fetch("/api/websites/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt,
-          category: lead.businessType.toLowerCase(),
-          tier: websiteTier,
-        }),
-      });
-
-      const json = await res.json();
-      if (json.success && json.data?.liveUrl) {
-        const fullUrl =
-          typeof window !== "undefined"
-            ? `${window.location.origin}${json.data.liveUrl}`
-            : json.data.liveUrl;
-        setDemoUrls((prev) => ({ ...prev, [lead.id]: fullUrl }));
-        toast.success(`Demo site ready for ${lead.name}!`, { id: toastId });
+      const builderUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL;
+      if (builderUrl) {
+        window.open(builderUrl, "_blank", "noopener,noreferrer");
+        toast.success(`Opened Web Builder for ${lead.name}!`, { id: toastId });
       } else {
-        const err = json.error || "Failed to generate demo site.";
+        const err = "Web Builder URL is not configured (NEXT_PUBLIC_WEB_BUILDER_URL).";
         setDemoErrors((prev) => ({ ...prev, [lead.id]: err }));
         toast.error(err, { id: toastId });
       }
     } catch {
-      const err = "Connection error generating demo site.";
+      const err = "Could not open Web Builder.";
       setDemoErrors((prev) => ({ ...prev, [lead.id]: err }));
       toast.error(err, { id: toastId });
     } finally {
@@ -157,10 +143,7 @@ Include:
 
   const handlePitchOnWhatsApp = (lead: BusinessLead) => {
     const customDemo = demoUrls[lead.id];
-    const sampleUrl =
-      typeof window !== "undefined"
-        ? `${window.location.origin}/websites`
-        : "https://ai-agent-platform-beta-three.vercel.app/websites";
+    const sampleUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "";
 
     let pitch = "";
     if (customDemo) {

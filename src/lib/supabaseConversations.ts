@@ -4,7 +4,7 @@
 // gracefully no-ops otherwise so localStorage remains primary.
 // ============================================
 
-import { getSupabaseConfig } from "@/lib/supabaseWebsites";
+import { getSupabaseConfig } from "@/lib/supabaseClient";
 import type { Conversation } from "@/types";
 
 interface SupabaseChatRow {
