@@ -1858,6 +1858,7 @@ Include:
                               ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(pitch)}`
                               : `https://wa.me/?text=${encodeURIComponent(pitch)}`;
 
+                            const customDemo = demoUrls[lead.id];
                             return (
                               <div
                                 key={lead.id}
