@@ -55,10 +55,6 @@ const quickPills = [
     prompt: "Draft a concise, professional project update email to my client confirming deployment.",
   },
   {
-    label: "🌐 Build a Website",
-    prompt: "Build a responsive dark-theme landing page for a modern SaaS startup.",
-  },
-  {
     label: "📅 Schedule Strategy Meeting",
     prompt: "Schedule a 45-minute product strategy call on Google Calendar for tomorrow at 3 PM.",
   },
@@ -169,7 +165,7 @@ export default function ChatInterface() {
   const scrollVelocityRef = useRef<number>(0);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
-  const [mode, setMode] = useState<"general" | "coder" | "websiteBuilder">("general");
+  const [mode, setMode] = useState<"general" | "coder">("general");
   const [activeStep, setActiveStep] = useState<string | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
 
@@ -1846,20 +1842,15 @@ Include:
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           {leadsByMessageId[msg.id].map((lead) => {
-                            const customDemo = demoUrls[lead.id];
-                            const sampleUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "";
-
                             let pitch = "";
-                            if (customDemo) {
-                              pitch = `Hi ${lead.name} team! 👋\n\nI noticed you don't have a modern website yet, so I built a quick live preview for ${lead.name} here:\n${customDemo}\n\nI can make this live with your phone number & photos for just ₹399. Let me know if you'd like any changes!`;
-                            } else if (lead.hasWebsite) {
+                            if (lead.hasWebsite) {
                               pitch = `Hi ${lead.name} team! 👋\n\nI came across your business in ${lead.location} and checked out your website${
                                 lead.websiteUrl ? ` (${lead.websiteUrl})` : ""
-                              }.\n\nWe specialize in high-converting modern website redesigns with fast mobile loading and direct WhatsApp booking.\n\nTake a look at a live sample: ${sampleUrl}\n\nCould I share a free modern homepage concept for ${lead.name}?`;
+                              }.\n\nWe specialize in high-converting modern website redesigns with fast mobile loading and direct WhatsApp booking.\n\nCould I share a free modern homepage concept for ${lead.name}?`;
                             } else {
                               pitch = `Hi ${lead.name} team! 👋\n\nI noticed ${lead.name} in ${lead.location} has great reviews${
                                 lead.rating ? ` (${lead.rating}★)` : ""
-                              }, but doesn't have a dedicated website yet.\n\nWe build fast, mobile-ready websites for local ${lead.businessType.toLowerCase()} businesses with WhatsApp integration — ready in 24 hours.\n\nCheck out a live sample: ${sampleUrl}\n\nWould you like a free custom preview for ${lead.name}?`;
+                              }, but doesn't have a dedicated website yet.\n\nWe build fast, mobile-ready websites for local ${lead.businessType.toLowerCase()} businesses with WhatsApp integration — ready in 24 hours.\n\nWould you like a free custom preview for ${lead.name}?`;
                             }
 
                             const cleanPhone = (lead.phone || "").replace(/[^\d]/g, "");
@@ -2097,17 +2088,6 @@ Include:
                             </>
                           )}
                         </button>
-
-                        <a
-                          href={process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "#"}
-                          className={`px-3 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all ${
-                            isDark
-                              ? "bg-white/5 hover:bg-white/10 border-purple-500/25 text-zinc-300"
-                              : "bg-white hover:bg-rose-50 border-rose-200 text-zinc-700"
-                          }`}
-                        >
-                          <span>Open in Web Studio</span>
-                        </a>
                       </div>
                     </div>
                   )}
@@ -2383,14 +2363,12 @@ Include:
           >
             {/* Minimal Modes */}
             <div className="flex items-center gap-1">
-              {(["general", "coder", "websiteBuilder"] as const).map((m) => {
+              {(["general", "coder"] as const).map((m) => {
                 const isSelected = mode === m;
                 const label =
                   m === "general"
                     ? "Assistant"
-                    : m === "coder"
-                    ? "Coder"
-                    : "Web Builder";
+                    : "Coder";
 
                 return (
                   <button

@@ -108,54 +108,19 @@ export default function WhatsAppPage() {
   };
 
   const handleBuildDemoSite = async (lead: BusinessLead) => {
-    if (buildingDemoId) return;
-    setBuildingDemoId(lead.id);
-    setDemoErrors((prev) => ({ ...prev, [lead.id]: "" }));
-    const toastId = toast.loading(`Building modern demo website for ${lead.name}...`, { id: `demo-${lead.id}` });
-
-    try {
-      const prompt = `Build a complete, modern, responsive single-file landing page for "${lead.name}", a popular ${lead.businessType.toLowerCase()} business located at ${lead.address}, ${lead.location}.
-Include:
-1. Eye-catching hero section with welcoming headline and clear branding.
-2. Services/Menu/Pricing section tailored to ${lead.businessType} in India (prices in ₹ INR).
-3. Direct WhatsApp booking & inquiry CTA button linked to wa.me/${(lead.phone || "").replace(/[^\d]/g, "") || "919999999999"}.
-4. About us section highlighting local quality and customer trust in ${lead.location}.
-5. Location & Contact section mentioning ${lead.address} with store hours and a clean Google Maps directions card.
-6. Mobile-responsive layout styled with Tailwind CSS, glassmorphism cards, and warm inviting colors.`;
-
-      const builderUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL;
-      if (builderUrl) {
-        window.open(builderUrl, "_blank", "noopener,noreferrer");
-        toast.success(`Opened Web Builder for ${lead.name}!`, { id: toastId });
-      } else {
-        const err = "Web Builder URL is not configured (NEXT_PUBLIC_WEB_BUILDER_URL).";
-        setDemoErrors((prev) => ({ ...prev, [lead.id]: err }));
-        toast.error(err, { id: toastId });
-      }
-    } catch {
-      const err = "Could not open Web Builder.";
-      setDemoErrors((prev) => ({ ...prev, [lead.id]: err }));
-      toast.error(err, { id: toastId });
-    } finally {
-      setBuildingDemoId(null);
-    }
+    toast("Web Builder has been removed from Sovereign AI.", { icon: "ℹ️" });
   };
 
   const handlePitchOnWhatsApp = (lead: BusinessLead) => {
-    const customDemo = demoUrls[lead.id];
-    const sampleUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "";
-
     let pitch = "";
-    if (customDemo) {
-      pitch = `Hi ${lead.name} team! 👋\n\nI noticed you don't have a modern website yet, so I built a quick live preview for ${lead.name} here:\n${customDemo}\n\nI can make this live with your phone number & photos for just ₹399. Let me know if you'd like any changes!`;
-    } else if (lead.hasWebsite) {
+    if (lead.hasWebsite) {
       pitch = `Hi ${lead.name} team! 👋\n\nI came across your business in ${lead.location} and took a look at your website${
         lead.websiteUrl ? ` (${lead.websiteUrl})` : ""
-      }.\n\nWe specialize in high-converting modern website redesigns for local ${lead.businessType.toLowerCase()} businesses, featuring lightning-fast mobile loading, modern UI, and direct WhatsApp booking.\n\nTake a look at our recent work: ${sampleUrl}\n\nCould I share a 60-second video audit or a free modern homepage concept for ${lead.name}?`;
+      }.\n\nWe specialize in high-converting modern website redesigns for local ${lead.businessType.toLowerCase()} businesses, featuring lightning-fast mobile loading, modern UI, and direct WhatsApp booking.\n\nCould I share a 60-second video audit or a free modern homepage concept for ${lead.name}?`;
     } else {
       pitch = `Hi ${lead.name} team! 👋\n\nI noticed ${lead.name} in ${lead.location} has great customer reviews${
         lead.rating ? ` (${lead.rating}★)` : ""
-      }, but doesn't have a dedicated website yet.\n\nWe build fast, mobile-ready websites for local ${lead.businessType.toLowerCase()} businesses with online menus/booking & WhatsApp integration — ready in 24 hours.\n\nCheck out a live sample here: ${sampleUrl}\n\nWould you like me to share a free custom preview for ${lead.name}?`;
+      }, but doesn't have a dedicated website yet.\n\nWe build fast, mobile-ready websites for local ${lead.businessType.toLowerCase()} businesses with online menus/booking & WhatsApp integration — ready in 24 hours.\n\nWould you like me to share a free custom preview for ${lead.name}?`;
     }
 
     const cleanPhone = (lead.phone || "").replace(/[^\d]/g, "");

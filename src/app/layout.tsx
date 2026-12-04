@@ -6,7 +6,7 @@ import LayoutShell from "@/components/LayoutShell";
 
 export const metadata: Metadata = {
   title: "Sovereign AI Platform",
-  description: "Multimodal AI assistant, Studio, Web Builder, and Neural Voice",
+  description: "Multimodal AI assistant, Studio, and Neural Voice",
 };
 
 export default function RootLayout({

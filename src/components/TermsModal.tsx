@@ -63,7 +63,7 @@ export default function TermsModal() {
             <strong className="text-slate-900">1. AI Accuracy:</strong> Responses and generated code/websites are AI-generated and must be verified before production or financial/legal use.
           </p>
           <p>
-            <strong className="text-slate-900">2. User Responsibility:</strong> Users are solely responsible for actions taken via connected tools (Gmail, Calendar, Web Builder) and must review external actions before approving.
+            <strong className="text-slate-900">2. User Responsibility:</strong> Users are solely responsible for actions taken via connected tools (Gmail, Calendar) and must review external actions before approving.
           </p>
           <p>
             <strong className="text-slate-900">3. Fair Usage &amp; Privacy:</strong> Do not input sensitive passwords, bank details, or misuse automated agents for spam or unauthorized outreach.

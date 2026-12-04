@@ -10,7 +10,6 @@ import {
   Sparkles,
   Layers,
   Settings,
-  Globe,
   Phone,
   ChevronLeft,
   ChevronRight,
@@ -42,12 +41,6 @@ export const navTabs: Array<{
   { label: "Chat", href: "/chat", icon: MessageSquare },
   { label: "WhatsApp Bot", href: "/whatsapp", icon: Phone },
   { label: "Studio", href: "/images", icon: Sparkles },
-  {
-    label: "Web Builder",
-    href: process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "#",
-    icon: Globe,
-    external: true,
-  },
   { label: "Integrations", href: "/integrations", icon: Layers },
   { label: "Config", href: "/settings", icon: Settings },
 ];

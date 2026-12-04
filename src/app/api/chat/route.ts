@@ -398,14 +398,6 @@ User Goal: ${userPrompt}`;
               const cleanRes = resText.replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, "[image]");
               step.summary = cleanRes.slice(0, 140) + (cleanRes.length > 140 ? "..." : "");
               stepOutputs.push(`[Step ${step.id} - web_search]:\n${cleanRes}`);
-            } else if (step.tool === "generate_website") {
-              const builderUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "";
-              step.summary = builderUrl
-                ? `Website Builder available at ${builderUrl}`
-                : "Website Builder is hosted externally.";
-              stepOutputs.push(
-                `[Step ${step.id} - generate_website]: ${step.summary}`
-              );
             } else if (step.tool === "generate_image") {
               const imgRes = await runWith429Retry(() =>
                 fetch(new URL("/api/images/generate", request.url), {
@@ -624,15 +616,11 @@ User Goal: ${userPrompt}`;
       });
     }
 
-    // Built-in website generation has been moved to the external Web Builder app.
-
     // Conversational + Multimodal Vision AI execution with strict Sovereign AI identity lock
     const basePrompt =
       model === "coder"
         ? SYSTEM_PROMPTS.coder
-        : model === "websiteBuilder"
-          ? SYSTEM_PROMPTS.websiteBuilder
-          : SYSTEM_PROMPTS.default;
+        : SYSTEM_PROMPTS.default;
     let systemPrompt = basePrompt.startsWith(SOVEREIGN_IDENTITY_INSTRUCTION)
       ? basePrompt
       : `${SOVEREIGN_IDENTITY_INSTRUCTION}\n\n${basePrompt}`;

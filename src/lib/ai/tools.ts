@@ -71,17 +71,6 @@ const tools: Tool[] = [
       return `Generated ${style} visual for: "${prompt}".`;
     },
   },
-  {
-    name: "buildWebsite",
-    description:
-      "Directs the user to the external Sovereign Web Builder to create and deploy websites.",
-    execute: async () => {
-      const builderUrl = process.env.NEXT_PUBLIC_WEB_BUILDER_URL || "";
-      return builderUrl
-        ? `Website Builder is available at ${builderUrl}`
-        : "Website Builder is hosted externally. Please configure NEXT_PUBLIC_WEB_BUILDER_URL.";
-    },
-  },
 ];
 
 // ---------------------------------------------------------------------------
